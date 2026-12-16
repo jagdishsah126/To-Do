@@ -72,9 +72,11 @@ class WarningService {
 
   Future<int> getWarningCount() async {
     try {
-      final content = await readAll();
-      if (content.isEmpty || content == 'No warnings logged yet.') return 0;
-      return content.split('\n').where((l) => l.isNotEmpty).length;
+      await init();
+      final file = _file;
+      if (file == null || !await file.exists()) return 0;
+      final content = await file.readAsString();
+      return content.split('\n').where((l) => l.trim().isNotEmpty).length;
     } catch (e) {
       return 0;
     }

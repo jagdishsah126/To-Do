@@ -141,9 +141,11 @@ class TaskRepository {
   Future<List<Task>> getPendingReminders() async {
     final rows = await (await _db).query(
       'tasks',
-      where: 'status IN (?, ?) AND scheduled_at > ?',
+      where: 'status IN (?, ?, ?, ?) AND scheduled_at > ?',
       whereArgs: [
         TaskStatus.upcoming.name,
+        TaskStatus.due.name,
+        TaskStatus.inProgress.name,
         TaskStatus.snoozed.name,
         DateTime.now().toIso8601String(),
       ],
