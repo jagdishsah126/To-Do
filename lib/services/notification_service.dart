@@ -227,26 +227,34 @@ class NotificationService {
       return;
     }
 
-    final enabled = await areNotificationsEnabled();
-    if (!enabled) return;
+    try {
+      final enabled = await areNotificationsEnabled();
+      if (!enabled) return;
 
-    var when = task.reminderAt;
-    if (settings != null) {
-      when = _applyQuietHours(when, settings);
+      var when = task.reminderAt;
+      if (settings != null) {
+        when = _applyQuietHours(when, settings);
+      }
+      if (!when.isAfter(DateTime.now())) return;
+
+      await _refreshExactAllowed();
+      final scheduled = tz.TZDateTime.from(when, tz.local);
+      await _plugin.zonedSchedule(
+        notificationIdForTask(task.id),
+        task.title,
+        task.description.isEmpty ? 'Task reminder' : task.description,
+        scheduled,
+        NotificationDetails(android: _androidDetails),
+        androidScheduleMode: _scheduleMode,
+        payload: task.id,
+      );
+    } catch (e) {
+      await WarningService.instance.logError(
+        'Notification',
+        'Failed to schedule reminder for task ${task.id}',
+        e,
+      );
     }
-    if (!when.isAfter(DateTime.now())) return;
-
-    await _refreshExactAllowed();
-    final scheduled = tz.TZDateTime.from(when, tz.local);
-    await _plugin.zonedSchedule(
-      notificationIdForTask(task.id),
-      task.title,
-      task.description.isEmpty ? 'Task reminder' : task.description,
-      scheduled,
-      NotificationDetails(android: _androidDetails),
-      androidScheduleMode: _scheduleMode,
-      payload: task.id,
-    );
   }
 
   Future<void> cancelTaskReminder(String taskId) async {
@@ -286,6 +294,7 @@ class NotificationService {
 
   Future<void> scheduleTestNotification({int seconds = 10}) async {
     if (!_ready) return;
+    await _plugin.cancel(999001);
     await _refreshExactAllowed();
     final when = tz.TZDateTime.now(tz.local).add(Duration(seconds: seconds));
     await _plugin.zonedSchedule(

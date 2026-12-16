@@ -569,12 +569,18 @@ class _SettingsPageState extends State<SettingsPage> {
             title: const Text('Test notification (10s)'),
             subtitle: const Text('Lock the phone to verify lock-screen alerts'),
             onTap: () async {
-              await widget.notifications.requestPermission();
-              await widget.notifications.scheduleTestNotification();
+              final granted = await widget.notifications.requestPermission();
+              final exact = await widget.notifications.canScheduleExactNotifications();
+              await widget.notifications.scheduleTestNotification(seconds: 10);
               await _loadStatus();
               if (!context.mounted) return;
+              final msg = !granted
+                  ? 'Notification permission is not granted. Allow it to see reminders.'
+                  : exact
+                      ? 'Test scheduled in 10s. Lock your phone to verify.'
+                      : 'Test scheduled in 10s (inexact alarm mode — may be delayed).';
               ScaffoldMessenger.of(context).showSnackBar(
-                const SnackBar(content: Text('Scheduled. Lock phone now.')),
+                SnackBar(content: Text(msg)),
               );
             },
           ),
