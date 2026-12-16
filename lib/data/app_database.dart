@@ -7,13 +7,22 @@ class AppDatabase {
   AppDatabase._();
   static final AppDatabase instance = AppDatabase._();
 
+  static const int schemaVersion = 4;
+
   Database? _db;
+  Database? _testDb;
   final uuid = const Uuid();
 
   Future<Database> get database async {
+    if (_testDb != null) return _testDb!;
     if (_db != null) return _db!;
     _db = await _open();
     return _db!;
+  }
+
+  /// Allows tests (using sqflite_common_ffi) to inject an in-memory database.
+  void debugSetDatabase(Database? db) {
+    _testDb = db;
   }
 
   Future<Database> _open() async {
@@ -22,24 +31,38 @@ class AppDatabase {
 
     return openDatabase(
       dbPath,
-      version: 3,
-      onCreate: (db, version) async {
-        await _createV2(db);
-        await _seedCategories(db);
-      },
-      onUpgrade: (db, oldVersion, newVersion) async {
-        if (oldVersion < 2) {
-          await _upgradeToV2(db);
-          await _seedCategories(db);
-        }
-        if (oldVersion < 3) {
-          await _upgradeToV3(db);
-        }
-      },
+      version: schemaVersion,
+      onCreate: (db, version) => createSchema(db),
+      onUpgrade: (db, oldVersion, newVersion) =>
+          upgradeSchema(db, oldVersion, newVersion),
     );
   }
 
-  Future<void> _createV2(Database db) async {
+  /// Public so the schema logic can be exercised against an in-memory database.
+  Future<void> createSchema(Database db) async {
+    await _createLatestTables(db);
+    await seedDefaultCategories(db);
+  }
+
+  Future<void> upgradeSchema(
+    Database db,
+    int oldVersion,
+    int newVersion,
+  ) async {
+    if (oldVersion < 2) {
+      await _upgradeFromV1(db);
+    } else {
+      if (oldVersion < 3) {
+        await _createMissingV3Tables(db);
+      }
+      if (oldVersion < 4) {
+        await _upgradeToV4(db);
+      }
+    }
+    await seedDefaultCategories(db);
+  }
+
+  Future<void> _createLatestTables(Database db) async {
     await db.execute('''
       CREATE TABLE tasks (
         id TEXT PRIMARY KEY,
@@ -52,8 +75,14 @@ class AppDatabase {
         recurrence_type TEXT NOT NULL DEFAULT 'none',
         recurrence_weekdays TEXT NOT NULL DEFAULT '',
         recurrence_interval INTEGER NOT NULL DEFAULT 1,
+        recurrence_end_date TEXT,
+        recurrence_max_count INTEGER,
+        recurrence_week_ordinal INTEGER,
         reminder_minutes_before INTEGER NOT NULL DEFAULT 0,
         series_id TEXT,
+        duration_minutes INTEGER NOT NULL DEFAULT 0,
+        original_scheduled_at TEXT,
+        recurrence_anchor_at TEXT,
         created_at TEXT NOT NULL,
         updated_at TEXT NOT NULL
       )
@@ -61,9 +90,8 @@ class AppDatabase {
     await db.execute(
       'CREATE INDEX idx_tasks_scheduled_at ON tasks(scheduled_at)',
     );
-    await db.execute(
-      'CREATE INDEX idx_tasks_status ON tasks(status)',
-    );
+    await db.execute('CREATE INDEX idx_tasks_status ON tasks(status)');
+    await db.execute('CREATE INDEX idx_tasks_series_id ON tasks(series_id)');
     await db.execute('''
       CREATE TABLE categories (
         id TEXT PRIMARY KEY,
@@ -78,84 +106,10 @@ class AppDatabase {
         value TEXT NOT NULL
       )
     ''');
-    await db.execute('''
-      CREATE TABLE tags (
-        id TEXT PRIMARY KEY,
-        name TEXT NOT NULL,
-        color_value INTEGER NOT NULL DEFAULT 4278193402
-      )
-    ''');
-    await db.execute('''
-      CREATE TABLE task_tags (
-        task_id TEXT NOT NULL,
-        tag_id TEXT NOT NULL,
-        PRIMARY KEY (task_id, tag_id)
-      )
-    ''');
-    await db.execute('''
-      CREATE TABLE subtasks (
-        id TEXT PRIMARY KEY,
-        task_id TEXT NOT NULL,
-        title TEXT NOT NULL,
-        is_completed INTEGER NOT NULL DEFAULT 0,
-        created_at TEXT NOT NULL
-      )
-    ''');
-    await db.execute('''
-      CREATE TABLE task_notes (
-        id TEXT PRIMARY KEY,
-        task_id TEXT NOT NULL,
-        content TEXT NOT NULL,
-        created_at TEXT NOT NULL,
-        updated_at TEXT
-      )
-    ''');
-    await db.execute('''
-      CREATE TABLE attachments (
-        id TEXT PRIMARY KEY,
-        task_id TEXT NOT NULL,
-        file_name TEXT NOT NULL,
-        file_path TEXT NOT NULL,
-        file_size INTEGER NOT NULL DEFAULT 0,
-        mime_type TEXT NOT NULL DEFAULT '',
-        created_at TEXT NOT NULL
-      )
-    ''');
-    await db.execute('''
-      CREATE TABLE task_dependencies (
-        task_id TEXT NOT NULL,
-        depends_on_task_id TEXT NOT NULL,
-        PRIMARY KEY (task_id, depends_on_task_id)
-      )
-    ''');
+    await _createMissingV3Tables(db);
   }
 
-  Future<void> _upgradeToV2(Database db) async {
-    // Old v1 table may exist with fewer columns — recreate safely.
-    final tasks = await db.rawQuery(
-      "SELECT name FROM sqlite_master WHERE type='table' AND name='tasks'",
-    );
-    if (tasks.isNotEmpty) {
-      await db.execute('ALTER TABLE tasks RENAME TO tasks_old');
-    }
-    await _createV2(db);
-    if (tasks.isNotEmpty) {
-      await db.execute('''
-        INSERT INTO tasks (
-          id, title, description, scheduled_at, status, priority, category_id,
-          recurrence_type, recurrence_weekdays, recurrence_interval,
-          reminder_minutes_before, series_id, created_at, updated_at
-        )
-        SELECT
-          id, title, description, scheduled_at, status, 'normal', NULL,
-          'none', '', 1, 0, NULL, created_at, updated_at
-        FROM tasks_old
-      ''');
-      await db.execute('DROP TABLE tasks_old');
-    }
-  }
-
-  Future<void> _upgradeToV3(Database db) async {
+  Future<void> _createMissingV3Tables(Database db) async {
     final tables = await db.rawQuery(
       "SELECT name FROM sqlite_master WHERE type='table'",
     );
@@ -225,7 +179,78 @@ class AppDatabase {
     }
   }
 
-  Future<void> _seedCategories(Database db) async {
+  Future<void> _upgradeFromV1(Database db) async {
+    final existing = await db.rawQuery(
+      "SELECT name FROM sqlite_master WHERE type='table' AND name='tasks'",
+    );
+    if (existing.isNotEmpty) {
+      await db.execute('ALTER TABLE tasks RENAME TO tasks_old');
+    }
+    await _createLatestTables(db);
+    if (existing.isNotEmpty) {
+      final columns = (await db.rawQuery('PRAGMA table_info(tasks_old)'))
+          .map((r) => r['name'] as String)
+          .toSet();
+      final priority = columns.contains('priority') ? 'priority' : "'normal'";
+      final category =
+          columns.contains('category_id') ? 'category_id' : 'NULL';
+      final recType = columns.contains('recurrence_type')
+          ? 'recurrence_type'
+          : "'none'";
+      final recDays = columns.contains('recurrence_weekdays')
+          ? 'recurrence_weekdays'
+          : "''";
+      final recInterval = columns.contains('recurrence_interval')
+          ? 'recurrence_interval'
+          : '1';
+      final reminder = columns.contains('reminder_minutes_before')
+          ? 'reminder_minutes_before'
+          : '0';
+      final series = columns.contains('series_id') ? 'series_id' : 'NULL';
+      await db.execute('''
+        INSERT INTO tasks (
+          id, title, description, scheduled_at, status, priority, category_id,
+          recurrence_type, recurrence_weekdays, recurrence_interval,
+          reminder_minutes_before, series_id, created_at, updated_at
+        )
+        SELECT
+          id, title, description, scheduled_at, status, $priority, $category,
+          $recType, $recDays, $recInterval,
+          $reminder, $series, created_at, updated_at
+        FROM tasks_old
+      ''');
+      await db.execute('DROP TABLE tasks_old');
+    }
+  }
+
+  Future<void> _upgradeToV4(Database db) async {
+    final info = await db.rawQuery('PRAGMA table_info(tasks)');
+    final columns = info.map((r) => r['name'] as String).toSet();
+    final additions = <String, String>{
+      'recurrence_end_date': 'TEXT',
+      'recurrence_max_count': 'INTEGER',
+      'recurrence_week_ordinal': 'INTEGER',
+      'duration_minutes': 'INTEGER NOT NULL DEFAULT 0',
+      'original_scheduled_at': 'TEXT',
+      'recurrence_anchor_at': 'TEXT',
+    };
+    for (final entry in additions.entries) {
+      if (!columns.contains(entry.key)) {
+        await db.execute(
+          'ALTER TABLE tasks ADD COLUMN ${entry.key} ${entry.value}',
+        );
+      }
+    }
+    // Older builds used `cancelled` as the archive state.
+    await db.execute(
+      "UPDATE tasks SET status = 'archived' WHERE status = 'cancelled'",
+    );
+    await db.execute(
+      'CREATE INDEX IF NOT EXISTS idx_tasks_series_id ON tasks(series_id)',
+    );
+  }
+
+  Future<void> seedDefaultCategories(Database db) async {
     final existing = await db.query('categories', limit: 1);
     if (existing.isNotEmpty) return;
 

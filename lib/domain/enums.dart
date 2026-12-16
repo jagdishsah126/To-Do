@@ -1,10 +1,13 @@
 enum TaskStatus {
   upcoming,
+  due,
+  inProgress,
   completed,
   skipped,
   snoozed,
   missed,
-  cancelled;
+  cancelled,
+  archived;
 
   static TaskStatus fromStorage(String value) => TaskStatus.values.firstWhere(
         (e) => e.name == value,
@@ -39,6 +42,7 @@ enum RecurrenceType {
   weekly,
   selectedWeekdays,
   monthly,
+  monthlyWeekday,
   yearly;
 
   static RecurrenceType fromStorage(String value) =>
@@ -54,6 +58,7 @@ enum RecurrenceType {
         RecurrenceType.weekly => 'Weekly',
         RecurrenceType.selectedWeekdays => 'Selected weekdays',
         RecurrenceType.monthly => 'Monthly',
+        RecurrenceType.monthlyWeekday => 'Monthly (weekday)',
         RecurrenceType.yearly => 'Yearly',
       };
 }
@@ -68,6 +73,12 @@ enum DateDisplayMode {
         (e) => e.name == value,
         orElse: () => DateDisplayMode.bsOnly,
       );
+
+  String get label => switch (this) {
+        DateDisplayMode.bsOnly => 'BS only',
+        DateDisplayMode.adOnly => 'AD only',
+        DateDisplayMode.bsAndAd => 'BS + AD',
+      };
 }
 
 enum ThemePreference {
@@ -80,6 +91,12 @@ enum ThemePreference {
         (e) => e.name == value,
         orElse: () => ThemePreference.system,
       );
+
+  String get label => switch (this) {
+        ThemePreference.system => 'System',
+        ThemePreference.light => 'Light',
+        ThemePreference.dark => 'Dark',
+      };
 }
 
 enum MissedTaskPolicy {
@@ -93,6 +110,13 @@ enum MissedTaskPolicy {
         (e) => e.name == value,
         orElse: () => MissedTaskPolicy.keepOverdue,
       );
+
+  String get label => switch (this) {
+        MissedTaskPolicy.markMissed => 'Mark as missed',
+        MissedTaskPolicy.keepOverdue => 'Keep overdue',
+        MissedTaskPolicy.moveTomorrow => 'Move to tomorrow',
+        MissedTaskPolicy.askUser => 'Ask me',
+      };
 }
 
 enum CarryForwardPolicy {
@@ -106,4 +130,55 @@ enum CarryForwardPolicy {
         (e) => e.name == value,
         orElse: () => CarryForwardPolicy.keepOverdue,
       );
+
+  String get label => switch (this) {
+        CarryForwardPolicy.keepOverdue => 'Keep overdue',
+        CarryForwardPolicy.moveTomorrow => 'Move to tomorrow',
+        CarryForwardPolicy.markMissed => 'Mark as missed',
+        CarryForwardPolicy.askUser => 'Ask me',
+      };
+}
+
+enum AppLanguage {
+  english,
+  nepali;
+
+  static AppLanguage fromStorage(String value) =>
+      AppLanguage.values.firstWhere(
+        (e) => e.name == value,
+        orElse: () => AppLanguage.english,
+      );
+
+  String get label => switch (this) {
+        AppLanguage.english => 'English',
+        AppLanguage.nepali => 'नेपाली',
+      };
+}
+
+enum LayoutDensity {
+  comfortable,
+  compact;
+
+  static LayoutDensity fromStorage(String value) =>
+      LayoutDensity.values.firstWhere(
+        (e) => e.name == value,
+        orElse: () => LayoutDensity.comfortable,
+      );
+
+  String get label => switch (this) {
+        LayoutDensity.comfortable => 'Comfortable',
+        LayoutDensity.compact => 'Compact',
+      };
+}
+
+enum RecurrenceEditScope {
+  thisOccurrence,
+  thisAndFuture,
+  entireSeries;
+
+  String get label => switch (this) {
+        RecurrenceEditScope.thisOccurrence => 'This occurrence',
+        RecurrenceEditScope.thisAndFuture => 'This and future occurrences',
+        RecurrenceEditScope.entireSeries => 'Entire series',
+      };
 }
