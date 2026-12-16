@@ -3,7 +3,10 @@ import 'dart:io';
 import 'package:flutter_local_notifications/flutter_local_notifications.dart';
 import 'package:flutter_timezone/flutter_timezone.dart';
 import 'package:personal_todo/domain/app_settings.dart';
+import 'package:personal_todo/domain/enums.dart';
 import 'package:personal_todo/domain/task.dart';
+import 'package:personal_todo/services/notification_background_handler.dart';
+import 'package:personal_todo/services/reminder_policy.dart';
 import 'package:personal_todo/services/warning_service.dart';
 import 'package:timezone/data/latest_all.dart' as tzdata;
 import 'package:timezone/timezone.dart' as tz;
@@ -24,6 +27,7 @@ class NotificationService {
   static const _channelDescription =
       'Reminders for scheduled tasks (shown on lock screen)';
 
+  static const actionTap = 'tap';
   static const actionComplete = 'complete';
   static const actionSnooze = 'snooze';
   static const actionSkip = 'skip';
@@ -33,8 +37,7 @@ class NotificationService {
 
   Future<void> init({NotificationActionHandler? actionHandler}) async {
     onAction = actionHandler;
-    tzdata.initializeTimeZones();
-    await _configureLocalTimezone();
+    await _prepareTimezone();
 
     const androidInit = AndroidInitializationSettings('@mipmap/ic_launcher');
     const initSettings = InitializationSettings(android: androidInit);
@@ -42,13 +45,36 @@ class NotificationService {
     await _plugin.initialize(
       initSettings,
       onDidReceiveNotificationResponse: (response) async {
-        await onAction?.call(response.actionId ?? 'tap', response.payload);
+        await onAction?.call(response.actionId ?? actionTap, response.payload);
       },
-      onDidReceiveBackgroundNotificationResponse: (response) async {
-        await onAction?.call(response.actionId ?? 'tap', response.payload);
-      },
+      onDidReceiveBackgroundNotificationResponse: notificationBackgroundHandler,
     );
 
+    await _createChannel();
+    _ready = true;
+  }
+
+  /// Minimal initialization used by the background notification action
+  /// isolate (which has no access to the foreground callback closure).
+  Future<void> initForBackground() async {
+    if (_ready) return;
+    await _prepareTimezone();
+    const androidInit = AndroidInitializationSettings('@mipmap/ic_launcher');
+    const initSettings = InitializationSettings(android: androidInit);
+    await _plugin.initialize(
+      initSettings,
+      onDidReceiveBackgroundNotificationResponse: notificationBackgroundHandler,
+    );
+    await _createChannel();
+    _ready = true;
+  }
+
+  Future<void> _prepareTimezone() async {
+    tzdata.initializeTimeZones();
+    await _configureLocalTimezone();
+  }
+
+  Future<void> _createChannel() async {
     final android = _plugin.resolvePlatformSpecificImplementation<
         AndroidFlutterLocalNotificationsPlugin>();
     await android?.createNotificationChannel(
@@ -62,8 +88,6 @@ class NotificationService {
         showBadge: true,
       ),
     );
-
-    _ready = true;
   }
 
   Future<void> _configureLocalTimezone() async {
@@ -72,7 +96,11 @@ class NotificationService {
       tz.setLocalLocation(tz.getLocation(name));
     } catch (e) {
       tz.setLocalLocation(tz.getLocation('Asia/Kathmandu'));
-      WarningService.instance.logWarning('Notification', 'Failed to get local timezone, using Asia/Kathmandu', e);
+      await WarningService.instance.logWarning(
+        'Notification',
+        'Failed to get local timezone, using Asia/Kathmandu',
+        e,
+      );
     }
   }
 
@@ -95,6 +123,35 @@ class NotificationService {
     final android = _plugin.resolvePlatformSpecificImplementation<
         AndroidFlutterLocalNotificationsPlugin>();
     return await android?.areNotificationsEnabled() ?? false;
+  }
+
+  Future<bool> canScheduleExactNotifications() async {
+    if (!_ready) return false;
+    if (!Platform.isAndroid) return true;
+    final android = _plugin.resolvePlatformSpecificImplementation<
+        AndroidFlutterLocalNotificationsPlugin>();
+    try {
+      return await android?.canScheduleExactNotifications() ?? false;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  Future<void> requestExactAlarmPermission() async {
+    if (!_ready || !Platform.isAndroid) return;
+    final android = _plugin.resolvePlatformSpecificImplementation<
+        AndroidFlutterLocalNotificationsPlugin>();
+    await android?.requestExactAlarmsPermission();
+  }
+
+  AndroidScheduleMode get _scheduleMode => _exactAllowed
+      ? AndroidScheduleMode.exactAllowWhileIdle
+      : AndroidScheduleMode.inexactAllowWhileIdle;
+
+  bool _exactAllowed = true;
+
+  Future<void> _refreshExactAllowed() async {
+    _exactAllowed = await canScheduleExactNotifications();
   }
 
   Future<void> cancelAll() async {
@@ -151,35 +208,24 @@ class NotificationService {
       );
 
   DateTime _applyQuietHours(DateTime when, AppSettings settings) {
-    if (!settings.quietHoursEnabled) return when;
-    if (settings.quietStartMinute == settings.quietEndMinute) return when;
-
-    final minutes = when.hour * 60 + when.minute;
-    final start = settings.quietStartMinute;
-    final end = settings.quietEndMinute;
-
-    bool inQuiet;
-    if (start < end) {
-      inQuiet = minutes >= start && minutes < end;
-    } else {
-      inQuiet = minutes >= start || minutes < end;
-    }
-    if (!inQuiet) return when;
-
-    // Push to quiet end same day or next day.
-    final endHour = end ~/ 60;
-    final endMinute = end % 60;
-    var adjusted = DateTime(when.year, when.month, when.day, endHour, endMinute);
-    if (!adjusted.isAfter(when)) {
-      adjusted = adjusted.add(const Duration(days: 1));
-    }
-    return adjusted;
+    return ReminderPolicy.applyQuietHours(
+      when,
+      enabled: settings.quietHoursEnabled,
+      startMinute: settings.quietStartMinute,
+      endMinute: settings.quietEndMinute,
+    );
   }
 
   Future<void> scheduleTaskReminder(Task task, {AppSettings? settings}) async {
     if (!_ready) return;
-    if (task.isCompleted) return;
+    if (!task.isActive) return;
+    if (task.status == TaskStatus.missed) return;
     if (settings != null && !settings.notificationsEnabled) return;
+    if (settings != null &&
+        task.isRecurring &&
+        !settings.recurringNotificationsEnabled) {
+      return;
+    }
 
     final enabled = await areNotificationsEnabled();
     if (!enabled) return;
@@ -190,6 +236,7 @@ class NotificationService {
     }
     if (!when.isAfter(DateTime.now())) return;
 
+    await _refreshExactAllowed();
     final scheduled = tz.TZDateTime.from(when, tz.local);
     await _plugin.zonedSchedule(
       notificationIdForTask(task.id),
@@ -197,7 +244,7 @@ class NotificationService {
       task.description.isEmpty ? 'Task reminder' : task.description,
       scheduled,
       NotificationDetails(android: _androidDetails),
-      androidScheduleMode: AndroidScheduleMode.exactAllowWhileIdle,
+      androidScheduleMode: _scheduleMode,
       payload: task.id,
     );
   }
@@ -205,19 +252,41 @@ class NotificationService {
   Future<void> cancelTaskReminder(String taskId) async {
     if (!_ready) return;
     await _plugin.cancel(notificationIdForTask(taskId));
+    await _plugin.cancel(notificationIdForTask('missed-$taskId'));
   }
 
   Future<void> rescheduleAll(List<Task> tasks, AppSettings settings) async {
+    if (!_ready) return;
+    await cancelAll();
+    if (!settings.notificationsEnabled) return;
     await Future.wait(
-      tasks.map((task) async {
-        await cancelTaskReminder(task.id);
-        await scheduleTaskReminder(task, settings: settings);
-      }),
+      tasks.map((task) => scheduleTaskReminder(task, settings: settings)),
     );
+  }
+
+  Future<void> showMissedTaskNotification(Task task) async {
+    if (!_ready) return;
+    try {
+      if (!await areNotificationsEnabled()) return;
+      await _plugin.show(
+        notificationIdForTask('missed-${task.id}'),
+        'Missed task: ${task.title}',
+        'This task passed its scheduled time without being completed.',
+        NotificationDetails(android: _androidDetails),
+        payload: task.id,
+      );
+    } catch (e) {
+      await WarningService.instance.logError(
+        'Notification',
+        'Failed to show missed task notification',
+        e,
+      );
+    }
   }
 
   Future<void> scheduleTestNotification({int seconds = 10}) async {
     if (!_ready) return;
+    await _refreshExactAllowed();
     final when = tz.TZDateTime.now(tz.local).add(Duration(seconds: seconds));
     await _plugin.zonedSchedule(
       999001,
@@ -225,7 +294,7 @@ class NotificationService {
       'Lock-screen notification test.',
       when,
       NotificationDetails(android: _androidDetails),
-      androidScheduleMode: AndroidScheduleMode.exactAllowWhileIdle,
+      androidScheduleMode: _scheduleMode,
     );
   }
 }

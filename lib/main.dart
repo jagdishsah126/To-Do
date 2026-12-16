@@ -1,10 +1,11 @@
-import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:personal_todo/app.dart';
 import 'package:personal_todo/data/app_database.dart';
 import 'package:personal_todo/data/backup_service.dart';
 import 'package:personal_todo/data/settings_repository.dart';
 import 'package:personal_todo/data/task_repository.dart';
+import 'package:personal_todo/domain/enums.dart';
+import 'package:personal_todo/services/notification_action_processor.dart';
 import 'package:personal_todo/services/notification_service.dart';
 import 'package:personal_todo/services/warning_service.dart';
 
@@ -38,38 +39,13 @@ Future<void> main() async {
   try {
     await notifications.init(
       actionHandler: (actionId, taskId) async {
-        try {
-          if (taskId == null || taskId.isEmpty) return;
-          final settings = await settingsRepo.load();
-          switch (actionId) {
-            case NotificationService.actionComplete:
-              await notifications.cancelTaskReminder(taskId);
-              final next = await tasks.complete(taskId);
-              if (next != null) {
-                await notifications.scheduleTaskReminder(next, settings: settings);
-              }
-            case NotificationService.actionSnooze:
-              await notifications.cancelTaskReminder(taskId);
-              final snoozed = await tasks.snooze(taskId, const Duration(minutes: 10));
-              if (snoozed != null) {
-                await notifications.scheduleTaskReminder(
-                  snoozed,
-                  settings: settings,
-                );
-              }
-            case NotificationService.actionSkip:
-              await notifications.cancelTaskReminder(taskId);
-              final next = await tasks.skip(taskId);
-              if (next != null) {
-                await notifications.scheduleTaskReminder(next, settings: settings);
-              }
-            default:
-              debugPrint('Notification tapped: $taskId');
-          }
-        } catch (e) {
-          debugPrint('Notification action failed: $e');
-          await WarningService.instance.logError('NotificationAction', 'Action failed for task $taskId', e);
-        }
+        await NotificationActionProcessor.handle(
+          actionId: actionId,
+          taskId: taskId,
+          tasks: tasks,
+          settingsRepo: settingsRepo,
+          notifications: notifications,
+        );
       },
     );
   } catch (e) {
@@ -87,6 +63,13 @@ Future<void> main() async {
   try {
     final settings = await settingsRepo.load();
     await tasks.applyMissedPolicy(settings.missedPolicy);
+    await tasks.applyCarryForward(settings.carryForwardPolicy);
+    if (settings.notificationsEnabled && settings.missedNotificationsEnabled) {
+      final all = await tasks.getAll();
+      for (final missed in all.where((t) => t.status == TaskStatus.missed)) {
+        await notifications.showMissedTaskNotification(missed);
+      }
+    }
     final pending = await tasks.getPendingReminders();
     await notifications.rescheduleAll(pending, settings);
 
@@ -134,7 +117,9 @@ class _ErrorApp extends StatelessWidget {
                 Text(
                   message,
                   textAlign: TextAlign.center,
-                  style: const TextStyle(color: Colors.white70),
+                  style: TextStyle(
+                    color: Theme.of(context).colorScheme.onSurfaceVariant,
+                  ),
                 ),
                 const SizedBox(height: 24),
                 FilledButton(

@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:personal_todo/core/bs_date.dart';
 import 'package:personal_todo/data/task_repository.dart';
+import 'package:personal_todo/domain/app_settings.dart';
 import 'package:personal_todo/domain/enums.dart';
 import 'package:personal_todo/domain/task.dart';
 import 'package:personal_todo/services/notification_service.dart';
@@ -10,10 +11,14 @@ class ArchivePage extends StatefulWidget {
     super.key,
     required this.tasks,
     required this.notifications,
+    this.settings,
+    this.onChanged,
   });
 
   final TaskRepository tasks;
   final NotificationService notifications;
+  final AppSettings? settings;
+  final VoidCallback? onChanged;
 
   @override
   State<ArchivePage> createState() => _ArchivePageState();
@@ -29,11 +34,51 @@ class _ArchivePageState extends State<ArchivePage> {
   }
 
   void _load() {
-    _future = widget.tasks.getAll();
+    _future = widget.tasks.getArchived();
+  }
+
+  Future<void> _restore(Task task) async {
+    await widget.tasks.restoreTask(task.id);
+    final restored = await widget.tasks.getById(task.id);
+    if (restored != null) {
+      await widget.notifications.scheduleTaskReminder(
+        restored,
+        settings: widget.settings,
+      );
+    }
+    widget.onChanged?.call();
+    if (mounted) setState(_load);
+  }
+
+  Future<void> _permanentDelete(Task task) async {
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('Delete permanently?'),
+        content: Text('"${task.title}" will be removed forever.'),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context, false),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(context, true),
+            child: const Text('Delete'),
+          ),
+        ],
+      ),
+    );
+    if (ok != true) return;
+    await widget.tasks.deleteTask(task.id);
+    widget.onChanged?.call();
+    if (mounted) setState(_load);
   }
 
   @override
   Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final scheme = theme.colorScheme;
+    final mode = widget.settings?.dateDisplay ?? DateDisplayMode.bsOnly;
     return Scaffold(
       appBar: AppBar(title: const Text('Archived Tasks')),
       body: FutureBuilder<List<Task>>(
@@ -42,78 +87,56 @@ class _ArchivePageState extends State<ArchivePage> {
           if (snapshot.connectionState == ConnectionState.waiting) {
             return const Center(child: CircularProgressIndicator());
           }
-          final tasks = snapshot.data ?? [];
-          final archived = tasks
-              .where((t) => t.status == TaskStatus.cancelled)
-              .toList();
-
+          final archived = snapshot.data ?? [];
           if (archived.isEmpty) {
-            return const Center(
+            return Center(
               child: Text(
                 'No archived tasks.',
-                style: TextStyle(color: Colors.white54),
+                style: theme.textTheme.bodyMedium?.copyWith(
+                  color: scheme.onSurfaceVariant,
+                ),
               ),
             );
           }
-
-          return ListView(
+          return ListView.builder(
             padding: const EdgeInsets.all(12),
-            children: archived.map((t) => _archiveTile(t)).toList(),
+            itemCount: archived.length,
+            itemBuilder: (context, index) {
+              final task = archived[index];
+              return Card(
+                margin: const EdgeInsets.symmetric(vertical: 4),
+                child: ListTile(
+                  leading: Icon(
+                    Icons.archive_outlined,
+                    color: scheme.onSurfaceVariant,
+                  ),
+                  title: Text(task.title),
+                  subtitle: Text(
+                    BsDateHelper.formatTaskDate(
+                      task.scheduledAt,
+                      mode: mode,
+                      withTime: false,
+                    ),
+                  ),
+                  trailing: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      TextButton(
+                        onPressed: () => _restore(task),
+                        child: const Text('Restore'),
+                      ),
+                      IconButton(
+                        tooltip: 'Delete permanently',
+                        icon: Icon(Icons.delete_outline, color: scheme.error),
+                        onPressed: () => _permanentDelete(task),
+                      ),
+                    ],
+                  ),
+                ),
+              );
+            },
           );
         },
-      ),
-    );
-  }
-
-  Widget _archiveTile(Task task) {
-    return Container(
-      margin: const EdgeInsets.symmetric(vertical: 4),
-      padding: const EdgeInsets.all(12),
-      decoration: BoxDecoration(
-        color: Colors.white.withOpacity(0.05),
-        borderRadius: BorderRadius.circular(12),
-        border: Border.all(color: Colors.white.withOpacity(0.1)),
-      ),
-      child: Row(
-        children: [
-          const Icon(Icons.archive, color: Colors.white38, size: 20),
-          const SizedBox(width: 12),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  task.title,
-                  style: const TextStyle(
-                    fontWeight: FontWeight.w600,
-                    color: Colors.white,
-                  ),
-                ),
-                const SizedBox(height: 4),
-                Text(
-                  BsDateHelper.formatTaskDate(
-                    task.scheduledAt,
-                    mode: DateDisplayMode.bsOnly,
-                    withTime: false,
-                  ),
-                  style: TextStyle(
-                    fontSize: 12,
-                    color: Colors.white.withOpacity(0.5),
-                  ),
-                ),
-              ],
-            ),
-          ),
-          TextButton(
-            onPressed: () async {
-              await widget.tasks.updateTask(
-                task.copyWith(status: TaskStatus.upcoming),
-              );
-              _load();
-            },
-            child: const Text('Restore'),
-          ),
-        ],
       ),
     );
   }

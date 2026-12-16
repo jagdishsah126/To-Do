@@ -1,5 +1,4 @@
 import 'package:flutter/material.dart';
-import 'package:personal_todo/core/bs_date.dart';
 import 'package:personal_todo/data/task_repository.dart';
 import 'package:personal_todo/domain/app_settings.dart';
 import 'package:personal_todo/domain/enums.dart';
@@ -21,7 +20,7 @@ class StatisticsPage extends StatefulWidget {
 
 class _StatisticsPageState extends State<StatisticsPage> {
   late Future<List<Task>> _future;
-  late Future<int> _streakFuture;
+  late Future<CompletionStreaks> _streakFuture;
 
   @override
   void initState() {
@@ -31,129 +30,245 @@ class _StatisticsPageState extends State<StatisticsPage> {
 
   void _load() {
     _future = widget.tasks.getAll();
-    _streakFuture = widget.tasks.getStreakCount();
+    _streakFuture = widget.tasks.getDurationStreakCount();
   }
 
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      appBar: AppBar(title: const Text('Statistics')),
+      appBar: AppBar(
+        title: const Text('Statistics'),
+        actions: [
+          IconButton(
+            tooltip: 'Refresh',
+            onPressed: () => setState(_load),
+            icon: const Icon(Icons.refresh),
+          ),
+        ],
+      ),
       body: FutureBuilder<List<Task>>(
         future: _future,
         builder: (context, snapshot) {
           if (snapshot.connectionState == ConnectionState.waiting) {
             return const Center(child: CircularProgressIndicator());
           }
-          final tasks = snapshot.data ?? [];
-          return _buildStats(context, tasks);
+          return _buildStats(context, snapshot.data ?? []);
         },
       ),
     );
   }
 
   Widget _buildStats(BuildContext context, List<Task> tasks) {
+    final theme = Theme.of(context);
+    final scheme = theme.colorScheme;
     final now = DateTime.now();
     final todayStart = DateTime(now.year, now.month, now.day);
-    final todayEnd = todayStart.add(const Duration(days: 1));
+    final todayEnd = DateTime(now.year, now.month, now.day + 1);
 
-    final todayTasks = tasks
-        .where((t) =>
-            !t.scheduledAt.isBefore(todayStart) &&
-            t.scheduledAt.isBefore(todayEnd))
+    List<Task> between(DateTime start, DateTime end) => tasks
+        .where(
+          (t) =>
+              !t.scheduledAt.isBefore(start) &&
+              t.scheduledAt.isBefore(end),
+        )
         .toList();
-    final todayCompleted =
-        todayTasks.where((t) => t.isCompleted).length;
 
-    final weekStart = todayStart.subtract(const Duration(days: 7));
-    final weekTasks = tasks
-        .where((t) =>
-            !t.scheduledAt.isBefore(weekStart) &&
-            t.scheduledAt.isBefore(todayEnd))
-        .toList();
-    final weekCompleted = weekTasks.where((t) => t.isCompleted).length;
-
+    final todayTasks = between(todayStart, todayEnd);
+    final weekStart = todayStart.subtract(const Duration(days: 6));
+    final weekTasks = between(weekStart, todayEnd);
     final monthStart = DateTime(now.year, now.month, 1);
-    final monthTasks = tasks
-        .where((t) =>
-            !t.scheduledAt.isBefore(monthStart) &&
-            t.scheduledAt.isBefore(todayEnd))
-        .toList();
-    final monthCompleted = monthTasks.where((t) => t.isCompleted).length;
+    final monthTasks = between(monthStart, todayEnd);
+
+    int countStatus(List<Task> list, TaskStatus status) =>
+        list.where((t) => t.status == status).length;
+
+    int percent(int done, int total) =>
+        total == 0 ? 0 : (done * 100 / total).round();
 
     final totalCompleted = tasks.where((t) => t.isCompleted).length;
     final totalPending = tasks.where((t) => t.isActive).length;
-    final totalMissed = tasks
-        .where((t) =>
-            t.status == TaskStatus.missed ||
-            (t.isActive && t.scheduledAt.isBefore(now)))
-        .length;
+    final totalSkipped = tasks.where((t) => t.status == TaskStatus.skipped).length;
+    final totalArchived = tasks.where((t) => t.isArchived).length;
+    final totalMissed = tasks.where((t) => t.status == TaskStatus.missed).length;
 
-    return ListView(
-      padding: const EdgeInsets.all(16),
-      children: [
-        if (widget.settings.streaksEnabled) ...[
-          _sectionTitle('Streaks'),
-          FutureBuilder<int>(
-            future: _streakFuture,
-            builder: (context, snapshot) {
-              final streak = snapshot.data ?? 0;
-              return _statRow('Current streak', '$streak days');
-            },
+    return RefreshIndicator(
+      onRefresh: () async => setState(_load),
+      child: ListView(
+        padding: const EdgeInsets.all(16),
+        children: [
+          if (widget.settings.streaksEnabled) ...[
+            _sectionTitle(context, 'Streaks'),
+            FutureBuilder<CompletionStreaks>(
+              future: _streakFuture,
+              builder: (context, snapshot) {
+                final streaks = snapshot.data ??
+                    const CompletionStreaks(dailyStreak: 0, weeklyStreak: 0);
+                return Card(
+                  child: Padding(
+                    padding: const EdgeInsets.all(12),
+                    child: Row(
+                      children: [
+                        Expanded(
+                          child: _streakBox(
+                            context,
+                            'Daily streak',
+                            '${streaks.dailyStreak} days',
+                            Icons.local_fire_department,
+                          ),
+                        ),
+                        const SizedBox(width: 12),
+                        Expanded(
+                          child: _streakBox(
+                            context,
+                            'Weekly streak',
+                            '${streaks.weeklyStreak} weeks',
+                            Icons.calendar_view_week,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                );
+              },
+            ),
+            const SizedBox(height: 8),
+          ],
+          _sectionTitle(context, 'Today'),
+          _statRow(context, 'Total tasks', '${todayTasks.length}'),
+          _statRow(
+            context,
+            'Completed',
+            '${todayTasks.where((t) => t.isCompleted).length}',
+          ),
+          _statRow(
+            context,
+            'Skipped',
+            '${tasks.where((t) => t.status == TaskStatus.skipped).where((t) => !t.scheduledAt.isBefore(todayStart) && t.scheduledAt.isBefore(todayEnd)).length}',
+          ),
+          _statRow(
+            context,
+            'Missed',
+            '${todayTasks.where((t) => t.status == TaskStatus.missed).length}',
+          ),
+          _statRow(
+            context,
+            'Remaining',
+            '${todayTasks.where((t) => t.isActive).length}',
           ),
           const Divider(),
+          _sectionTitle(context, 'Last 7 days'),
+          _statRow(context, 'Total tasks', '${weekTasks.length}'),
+          _statRow(
+            context,
+            'Completed',
+            '${weekTasks.where((t) => t.isCompleted).length}',
+          ),
+          _statRow(
+            context,
+            'Skipped',
+            '${countStatus(weekTasks, TaskStatus.skipped)}',
+          ),
+          _statRow(
+            context,
+            'Missed',
+            '${countStatus(weekTasks, TaskStatus.missed)}',
+          ),
+          _statRow(
+            context,
+            'Completion %',
+            '${percent(weekTasks.where((t) => t.isCompleted).length, weekTasks.length)}%',
+          ),
+          const Divider(),
+          _sectionTitle(context, 'This month'),
+          _statRow(context, 'Total tasks', '${monthTasks.length}'),
+          _statRow(
+            context,
+            'Completed',
+            '${monthTasks.where((t) => t.isCompleted).length}',
+          ),
+          _statRow(
+            context,
+            'Skipped',
+            '${countStatus(monthTasks, TaskStatus.skipped)}',
+          ),
+          _statRow(
+            context,
+            'Missed',
+            '${countStatus(monthTasks, TaskStatus.missed)}',
+          ),
+          _statRow(
+            context,
+            'Completion %',
+            '${percent(monthTasks.where((t) => t.isCompleted).length, monthTasks.length)}%',
+          ),
+          const Divider(),
+          _sectionTitle(context, 'All time'),
+          _statRow(context, 'Total tasks', '${tasks.length}'),
+          _statRow(context, 'Completed', '$totalCompleted'),
+          _statRow(context, 'Pending', '$totalPending'),
+          _statRow(context, 'Skipped', '$totalSkipped'),
+          _statRow(context, 'Missed', '$totalMissed'),
+          _statRow(context, 'Archived', '$totalArchived'),
+          const SizedBox(height: 8),
+          Text(
+            'Statistics are descriptive, not judgmental.',
+            style: theme.textTheme.bodySmall?.copyWith(
+              color: scheme.onSurfaceVariant,
+            ),
+          ),
         ],
-        _sectionTitle('Today'),
-        _statRow('Total tasks', todayTasks.length),
-        _statRow('Completed', todayCompleted),
-        _statRow('Remaining', todayTasks.length - todayCompleted),
-        const Divider(),
-        _sectionTitle('Last 7 days'),
-        _statRow('Total tasks', weekTasks.length),
-        _statRow('Completed', weekCompleted),
-        _statRow('Completion %',
-            weekTasks.isEmpty ? 0 : (weekCompleted * 100 / weekTasks.length).round()),
-        const Divider(),
-        _sectionTitle('This month'),
-        _statRow('Total tasks', monthTasks.length),
-        _statRow('Completed', monthCompleted),
-        _statRow('Completion %',
-            monthTasks.isEmpty ? 0 : (monthCompleted * 100 / monthTasks.length).round()),
-        const Divider(),
-        _sectionTitle('All time'),
-        _statRow('Total tasks', tasks.length),
-        _statRow('Completed', totalCompleted),
-        _statRow('Pending', totalPending),
-        _statRow('Missed/Overdue', totalMissed),
+      ),
+    );
+  }
+
+  Widget _streakBox(
+    BuildContext context,
+    String label,
+    String value,
+    IconData icon,
+  ) {
+    final theme = Theme.of(context);
+    return Column(
+      children: [
+        Icon(icon, color: theme.colorScheme.primary),
+        const SizedBox(height: 4),
+        Text(value, style: theme.textTheme.titleMedium?.copyWith(fontWeight: FontWeight.bold)),
+        Text(label, style: theme.textTheme.bodySmall),
       ],
     );
   }
 
-  Widget _sectionTitle(String title) {
+  Widget _sectionTitle(BuildContext context, String title) {
+    final theme = Theme.of(context);
     return Padding(
       padding: const EdgeInsets.symmetric(vertical: 8),
       child: Text(
         title,
-        style: const TextStyle(
+        style: theme.textTheme.titleMedium?.copyWith(
           fontWeight: FontWeight.bold,
-          fontSize: 16,
-          color: Color(0xFF00D4AA),
+          color: theme.colorScheme.primary,
         ),
       ),
     );
   }
 
-  Widget _statRow(String label, dynamic value) {
+  Widget _statRow(BuildContext context, String label, String value) {
+    final theme = Theme.of(context);
     return Padding(
       padding: const EdgeInsets.symmetric(vertical: 4),
       child: Row(
         mainAxisAlignment: MainAxisAlignment.spaceBetween,
         children: [
-          Text(label, style: const TextStyle(color: Colors.white70)),
           Text(
-            '$value',
-            style: const TextStyle(
+            label,
+            style: theme.textTheme.bodyMedium?.copyWith(
+              color: theme.colorScheme.onSurfaceVariant,
+            ),
+          ),
+          Text(
+            value,
+            style: theme.textTheme.bodyMedium?.copyWith(
               fontWeight: FontWeight.bold,
-              color: Colors.white,
             ),
           ),
         ],

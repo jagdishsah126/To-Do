@@ -33,6 +33,8 @@ class _WarningsPageState extends State<WarningsPage> {
 
   @override
   Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final scheme = theme.colorScheme;
     return Scaffold(
       appBar: AppBar(
         title: const Text('Warnings'),
@@ -78,9 +80,11 @@ class _WarningsPageState extends State<WarningsPage> {
                   padding: const EdgeInsets.all(12),
                   margin: const EdgeInsets.all(12),
                   decoration: BoxDecoration(
-                    color: Colors.orange.withOpacity(0.1),
+                    color: Colors.orange.withValues(alpha: 0.1),
                     borderRadius: BorderRadius.circular(8),
-                    border: Border.all(color: Colors.orange.withOpacity(0.3)),
+                    border: Border.all(
+                      color: Colors.orange.withValues(alpha: 0.3),
+                    ),
                   ),
                   child: Row(
                     children: [
@@ -88,7 +92,7 @@ class _WarningsPageState extends State<WarningsPage> {
                       const SizedBox(width: 8),
                       Text(
                         '$_count warning(s) logged',
-                        style: const TextStyle(
+                        style: theme.textTheme.bodyMedium?.copyWith(
                           color: Colors.orange,
                           fontWeight: FontWeight.bold,
                         ),
@@ -97,21 +101,22 @@ class _WarningsPageState extends State<WarningsPage> {
                   ),
                 ),
                 Expanded(
-                  child: _content == 'No warnings logged yet.'
-                      ? const Center(
+                  child: _count == 0
+                      ? Center(
                           child: Text(
                             'No warnings logged yet.',
-                            style: TextStyle(color: Colors.white54),
+                            style: theme.textTheme.bodyMedium?.copyWith(
+                              color: scheme.onSurfaceVariant,
+                            ),
                           ),
                         )
                       : SingleChildScrollView(
                           padding: const EdgeInsets.all(12),
                           child: SelectableText(
                             _content,
-                            style: const TextStyle(
+                            style: theme.textTheme.bodySmall?.copyWith(
                               fontFamily: 'monospace',
-                              fontSize: 12,
-                              color: Colors.white70,
+                              color: scheme.onSurfaceVariant,
                             ),
                           ),
                         ),

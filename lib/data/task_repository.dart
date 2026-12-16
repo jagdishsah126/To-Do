@@ -31,6 +31,28 @@ class TaskRepository {
     return rows.map(Task.fromMap).toList();
   }
 
+  Future<List<Task>> getTodayViewTasks({DateTime? now}) async {
+    final current = now ?? DateTime.now();
+    final startOfDay = DateTime(current.year, current.month, current.day);
+    final endOfDay = DateTime(current.year, current.month, current.day + 1);
+    final rows = await (await _db).query(
+      'tasks',
+      where:
+          'scheduled_at < ? AND (scheduled_at >= ? OR status IN (?, ?, ?, ?, ?))',
+      whereArgs: [
+        endOfDay.toIso8601String(),
+        startOfDay.toIso8601String(),
+        TaskStatus.upcoming.name,
+        TaskStatus.due.name,
+        TaskStatus.inProgress.name,
+        TaskStatus.snoozed.name,
+        TaskStatus.missed.name,
+      ],
+      orderBy: 'scheduled_at ASC',
+    );
+    return rows.map(Task.fromMap).toList();
+  }
+
   Future<List<Task>> getUpcoming({int days = 7}) async {
     final now = DateTime.now();
     final start = DateTime(now.year, now.month, now.day);
@@ -167,6 +189,10 @@ class TaskRepository {
     return task;
   }
 
+  Future<void> insertTask(Task task) async {
+    await (await _db).insert('tasks', task.toMap());
+  }
+
   Future<Task> updateTask(Task task) async {
     final updated = task.copyWith(updatedAt: DateTime.now());
     await (await _db).update(
@@ -213,7 +239,24 @@ class TaskRepository {
             clearRecurrenceAnchorAt: true,
             updatedAt: now,
           );
-          return updateTask(detached);
+          await db.transaction((txn) async {
+            await txn.update(
+              'tasks',
+              detached.toMap(),
+              where: 'id = ?',
+              whereArgs: [original.id],
+            );
+            final oldSeriesId = original.seriesId;
+            if (oldSeriesId != null) {
+              await _deletePendingSeriesRows(
+                txn,
+                seriesId: oldSeriesId,
+                keepTaskId: original.id,
+                fromOccurrence: original.occurrenceDate,
+              );
+            }
+          });
+          return detached;
         }
         final seriesId = original.seriesId ?? original.id;
         final anchor = edited.scheduledAt;
@@ -224,29 +267,57 @@ class TaskRepository {
           updatedAt: now,
         );
         await db.transaction((txn) async {
-          await txn.update(
-            'tasks',
-            updated.toMap(),
-            where: 'id = ?',
-            whereArgs: [original.id],
-          );
-          // Update metadata of other pending future occurrences in this series
-          // without disturbing their dates.
-          final pending = await txn.query(
+          final pendingRows = await txn.query(
             'tasks',
             where:
-                'series_id = ? AND id != ? AND status IN (?, ?, ?)',
+                'series_id = ? AND id != ? AND status IN (?, ?, ?, ?) '
+                'AND COALESCE(original_scheduled_at, scheduled_at) >= ?',
             whereArgs: [
               seriesId,
               original.id,
               TaskStatus.upcoming.name,
               TaskStatus.due.name,
               TaskStatus.snoozed.name,
+              TaskStatus.inProgress.name,
+              original.occurrenceDate.toIso8601String(),
             ],
+            orderBy: 'COALESCE(original_scheduled_at, scheduled_at) ASC',
           );
-          for (final row in pending) {
-            final sibling = Task.fromMap(row);
-            final metaUpdated = sibling.copyWith(
+          final pending = pendingRows.map(Task.fromMap).toList();
+          final countRows = await txn.rawQuery(
+            'SELECT COUNT(*) AS c FROM tasks WHERE series_id = ?',
+            [seriesId],
+          );
+          final totalBefore = (countRows.first['c'] as int?) ?? 0;
+          final historyCount = totalBefore - pending.length;
+          final max = updated.recurrence.maxOccurrences;
+          final allowedPending = max == null
+              ? pending.length
+              : (max - historyCount).clamp(0, pending.length);
+
+          await txn.update(
+            'tasks',
+            updated.toMap(),
+            where: 'id = ?',
+            whereArgs: [original.id],
+          );
+
+          var cursor = anchor;
+          final kept = <String>{};
+          for (var i = 0; i < pending.length; i++) {
+            if (i >= allowedPending) break;
+            final candidate = _recurrence.nextOccurrence(
+              cursor,
+              updated.recurrence,
+              anchor: anchor,
+            );
+            if (candidate == null ||
+                !candidate.isAfter(cursor) ||
+                !_recurrence.isWithinEndDate(candidate, updated.recurrence)) {
+              break;
+            }
+            final sibling = pending[i];
+            final updatedSibling = sibling.copyWith(
               title: updated.title,
               description: updated.description,
               priority: updated.priority,
@@ -255,15 +326,32 @@ class TaskRepository {
               recurrence: updated.recurrence,
               reminderMinutesBefore: updated.reminderMinutesBefore,
               durationMinutes: updated.durationMinutes,
+              scheduledAt: candidate,
+              originalScheduledAt: candidate,
               recurrenceAnchorAt: anchor,
+              status: sibling.status == TaskStatus.snoozed
+                  ? TaskStatus.upcoming
+                  : sibling.status,
               updatedAt: now,
             );
             await txn.update(
               'tasks',
-              metaUpdated.toMap(),
+              updatedSibling.toMap(),
               where: 'id = ?',
               whereArgs: [sibling.id],
             );
+            kept.add(sibling.id);
+            cursor = candidate;
+          }
+          for (final sibling in pending) {
+            if (!kept.contains(sibling.id)) {
+              await _deleteTaskRelations(txn, sibling.id);
+              await txn.delete(
+                'tasks',
+                where: 'id = ?',
+                whereArgs: [sibling.id],
+              );
+            }
           }
         });
         return updated;
@@ -288,8 +376,48 @@ class TaskRepository {
             where: 'id = ?',
             whereArgs: [original.id],
           );
+          // Any other pending future occurrences from the old series are
+          // removed because the new series starts at this occurrence. Old
+          // completed/skipped/missed history is preserved.
+          final oldSeriesId = original.seriesId;
+          if (oldSeriesId != null) {
+            await _deletePendingSeriesRows(
+              txn,
+              seriesId: oldSeriesId,
+              keepTaskId: original.id,
+              fromOccurrence: original.occurrenceDate,
+            );
+          }
         });
         return updated;
+    }
+  }
+
+  Future<void> _deletePendingSeriesRows(
+    DatabaseExecutor txn, {
+    required String seriesId,
+    required String keepTaskId,
+    required DateTime fromOccurrence,
+  }) async {
+    final rows = await txn.query(
+      'tasks',
+      where:
+          'series_id = ? AND id != ? AND status IN (?, ?, ?, ?) '
+          'AND COALESCE(original_scheduled_at, scheduled_at) >= ?',
+      whereArgs: [
+        seriesId,
+        keepTaskId,
+        TaskStatus.upcoming.name,
+        TaskStatus.due.name,
+        TaskStatus.snoozed.name,
+        TaskStatus.inProgress.name,
+        fromOccurrence.toIso8601String(),
+      ],
+    );
+    for (final row in rows) {
+      final id = row['id'] as String;
+      await _deleteTaskRelations(txn, id);
+      await txn.delete('tasks', where: 'id = ?', whereArgs: [id]);
     }
   }
 
@@ -403,6 +531,18 @@ class TaskRepository {
     );
   }
 
+  Future<Task?> snoozeUntil(String id, DateTime when) async {
+    final task = await getById(id);
+    if (task == null) return null;
+    return updateTask(
+      task.copyWith(
+        scheduledAt: when,
+        status: TaskStatus.snoozed,
+        updatedAt: DateTime.now(),
+      ),
+    );
+  }
+
   Future<Task?> reschedule(String id, DateTime when) async {
     final task = await getById(id);
     if (task == null) return null;
@@ -432,6 +572,95 @@ class TaskRepository {
     await db.transaction((txn) async {
       await _deleteTaskRelations(txn, id);
       await txn.delete('tasks', where: 'id = ?', whereArgs: [id]);
+    });
+  }
+
+  /// Deletes a task and returns everything needed to undo the deletion.
+  Future<TaskDeleteBundle?> deleteTaskWithBackup(String id) async {
+    final db = await _db;
+    final task = await getById(id);
+    if (task == null) return null;
+    final tagRows = await db.query(
+      'task_tags',
+      where: 'task_id = ?',
+      whereArgs: [id],
+    );
+    final subtaskRows = await db.query(
+      'subtasks',
+      where: 'task_id = ?',
+      whereArgs: [id],
+    );
+    final noteRows = await db.query(
+      'task_notes',
+      where: 'task_id = ?',
+      whereArgs: [id],
+    );
+    final attachmentRows = await db.query(
+      'attachments',
+      where: 'task_id = ?',
+      whereArgs: [id],
+    );
+    final dependencyRows = await db.query(
+      'task_dependencies',
+      where: 'task_id = ? OR depends_on_task_id = ?',
+      whereArgs: [id, id],
+    );
+    final bundle = TaskDeleteBundle(
+      task: task,
+      taskTags: tagRows.map(TaskTagLink.fromMap).toList(),
+      subtasks: subtaskRows.map(Subtask.fromMap).toList(),
+      notes: noteRows.map(TaskNote.fromMap).toList(),
+      attachments: attachmentRows.map(Attachment.fromMap).toList(),
+      dependencies: dependencyRows.map(TaskDependency.fromMap).toList(),
+    );
+    await deleteTask(id);
+    return bundle;
+  }
+
+  /// Re-inserts a task and its related rows after an undoable deletion.
+  Future<void> restoreTaskBundle(TaskDeleteBundle bundle) async {
+    final db = await _db;
+    await db.transaction((txn) async {
+      await txn.insert(
+        'tasks',
+        bundle.task.toMap(),
+        conflictAlgorithm: ConflictAlgorithm.replace,
+      );
+      for (final link in bundle.taskTags) {
+        await txn.insert(
+          'task_tags',
+          link.toMap(),
+          conflictAlgorithm: ConflictAlgorithm.ignore,
+        );
+      }
+      for (final subtask in bundle.subtasks) {
+        await txn.insert(
+          'subtasks',
+          subtask.toMap(),
+          conflictAlgorithm: ConflictAlgorithm.replace,
+        );
+      }
+      for (final note in bundle.notes) {
+        await txn.insert(
+          'task_notes',
+          note.toMap(),
+          conflictAlgorithm: ConflictAlgorithm.replace,
+        );
+      }
+      for (final attachment in bundle.attachments) {
+        await txn.insert(
+          'attachments',
+          attachment.toMap(),
+          conflictAlgorithm: ConflictAlgorithm.replace,
+        );
+      }
+      for (final dependency in bundle.dependencies) {
+        await txn.insert(
+          'task_dependencies',
+          dependency.toMap(),
+          conflictAlgorithm: ConflictAlgorithm.ignore,
+        );
+      }
     });
   }
 
@@ -685,6 +914,25 @@ class CompletionStreaks {
   final int weeklyStreak;
 }
 
+/// Captured task + relations used to undo a swipe deletion.
+class TaskDeleteBundle {
+  const TaskDeleteBundle({
+    required this.task,
+    required this.taskTags,
+    required this.subtasks,
+    required this.notes,
+    required this.attachments,
+    required this.dependencies,
+  });
+
+  final Task task;
+  final List<TaskTagLink> taskTags;
+  final List<Subtask> subtasks;
+  final List<TaskNote> notes;
+  final List<Attachment> attachments;
+  final List<TaskDependency> dependencies;
+}
+
 class CategoryRepository {
   Future<Database> get _db async => AppDatabase.instance.database;
 
@@ -782,6 +1030,33 @@ class TagRepository {
     return rows.map(Tag.fromMap).toList();
   }
 
+  Future<Map<String, List<String>>> getNamesByTask() async {
+    final rows = await (await _db).rawQuery(
+      'SELECT tt.task_id, t.name FROM task_tags tt '
+      'INNER JOIN tags t ON t.id = tt.tag_id ORDER BY t.name ASC',
+    );
+    final map = <String, List<String>>{};
+    for (final row in rows) {
+      final taskId = row['task_id'] as String?;
+      final name = row['name'] as String?;
+      if (taskId == null || name == null) continue;
+      map.putIfAbsent(taskId, () => []).add(name);
+    }
+    return map;
+  }
+
+  Future<Map<String, Set<String>>> getTagIdsByTask() async {
+    final rows = await (await _db).query('task_tags');
+    final map = <String, Set<String>>{};
+    for (final row in rows) {
+      final taskId = row['task_id'] as String?;
+      final tagId = row['tag_id'] as String?;
+      if (taskId == null || tagId == null) continue;
+      map.putIfAbsent(taskId, () => <String>{}).add(tagId);
+    }
+    return map;
+  }
+
   Future<void> setForTask(String taskId, Set<String> tagIds) async {
     final db = await _db;
     await db.transaction((txn) async {
@@ -799,6 +1074,24 @@ class TagRepository {
 
 class SubtaskRepository {
   Future<Database> get _db async => AppDatabase.instance.database;
+
+  Future<Map<String, SubtaskProgress>> getProgressMap() async {
+    final rows = await (await _db).rawQuery(
+      'SELECT task_id, COUNT(*) AS total, '
+      'SUM(CASE WHEN is_completed = 1 THEN 1 ELSE 0 END) AS done '
+      'FROM subtasks GROUP BY task_id',
+    );
+    final map = <String, SubtaskProgress>{};
+    for (final row in rows) {
+      final taskId = row['task_id'] as String?;
+      if (taskId == null) continue;
+      map[taskId] = SubtaskProgress(
+        done: (row['done'] as int?) ?? 0,
+        total: (row['total'] as int?) ?? 0,
+      );
+    }
+    return map;
+  }
 
   Future<List<Subtask>> getForTask(String taskId) async {
     final rows = await (await _db).query(

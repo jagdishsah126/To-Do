@@ -39,3 +39,11 @@ class TaskDetails {
 
   final Task task;
 }
+
+/// Completed/total subtask counts shown on task tiles.
+class SubtaskProgress {
+  const SubtaskProgress({required this.done, required this.total});
+
+  final int done;
+  final int total;
+}

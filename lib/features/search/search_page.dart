@@ -2,9 +2,12 @@ import 'package:flutter/material.dart';
 import 'package:personal_todo/data/task_repository.dart';
 import 'package:personal_todo/domain/app_settings.dart';
 import 'package:personal_todo/domain/category.dart';
-import 'package:personal_todo/domain/enums.dart';
+import 'package:personal_todo/domain/tag.dart';
 import 'package:personal_todo/domain/task.dart';
+import 'package:personal_todo/domain/task_filter.dart';
+import 'package:personal_todo/domain/task_relation.dart';
 import 'package:personal_todo/features/common/task_actions.dart';
+import 'package:personal_todo/features/common/task_filter_sheet.dart';
 import 'package:personal_todo/features/common/task_tile.dart';
 import 'package:personal_todo/services/notification_service.dart';
 
@@ -30,18 +33,42 @@ class SearchPage extends StatefulWidget {
 
 class _SearchPageState extends State<SearchPage> {
   final _controller = TextEditingController();
-  List<Task> _results = [];
+  final _tagRepo = TagRepository();
+
+  List<Task> _rawResults = [];
+  List<Category> _categories = [];
+  List<Tag> _tags = [];
   Map<String, Category> _categoryMap = {};
-  String _statusFilter = 'all';
-  String _priorityFilter = 'all';
-  String _sortBy = 'date';
+  Map<String, Set<String>> _tagIds = {};
+  Map<String, List<String>> _tagNames = {};
+  Map<String, SubtaskProgress> _progress = {};
+  TaskFilter _filter = const TaskFilter();
+  bool _loading = true;
+  final Map<String, TaskDeleteBundle> _deleteBundles = {};
 
   @override
   void initState() {
     super.initState();
-    widget.categories.getAll().then((cats) {
-      if (!mounted) return;
-      setState(() => _categoryMap = {for (final c in cats) c.id: c});
+    _loadMeta().then((_) => _search(_controller.text));
+  }
+
+  Future<void> _loadMeta() async {
+    final results = await Future.wait<Object>([
+      widget.categories.getAll(),
+      _tagRepo.getAll(),
+      _tagRepo.getTagIdsByTask(),
+      _tagRepo.getNamesByTask(),
+      SubtaskRepository().getProgressMap(),
+    ]);
+    if (!mounted) return;
+    final cats = results[0] as List<Category>;
+    setState(() {
+      _categories = cats;
+      _tags = results[1] as List<Tag>;
+      _categoryMap = {for (final c in cats) c.id: c};
+      _tagIds = results[2] as Map<String, Set<String>>;
+      _tagNames = results[3] as Map<String, List<String>>;
+      _progress = results[4] as Map<String, SubtaskProgress>;
     });
   }
 
@@ -52,158 +79,175 @@ class _SearchPageState extends State<SearchPage> {
   }
 
   Future<void> _search(String q) async {
+    setState(() => _loading = true);
+    List<Task> results;
     if (q.trim().isEmpty) {
-      setState(() => _results = []);
-      return;
+      results = await widget.tasks.getAll();
+    } else {
+      results = await widget.tasks.search(q);
     }
-    var results = await widget.tasks.search(q);
     if (!mounted) return;
+    setState(() {
+      _rawResults = results;
+      _loading = false;
+    });
+  }
 
-    if (_statusFilter != 'all') {
-      results = results.where((t) => t.status.name == _statusFilter).toList();
-    }
-    if (_priorityFilter != 'all') {
-      results = results.where((t) => t.priority.name == _priorityFilter).toList();
-    }
+  List<Task> get _visibleResults =>
+      _filter.apply(_rawResults, taskTagIds: _tagIds);
 
-    switch (_sortBy) {
-      case 'date':
-        results.sort((a, b) => b.scheduledAt.compareTo(a.scheduledAt));
-      case 'priority':
-        results.sort((a, b) => b.priority.index.compareTo(a.priority.index));
-      case 'title':
-        results.sort((a, b) => a.title.compareTo(b.title));
-    }
-
-    setState(() => _results = results);
+  Future<void> _openFilter() async {
+    final result = await showTaskFilterSheet(
+      context: context,
+      current: _filter,
+      categories: _categories,
+      tags: _tags,
+    );
+    if (result != null) setState(() => _filter = result);
   }
 
   @override
   Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final scheme = theme.colorScheme;
+    final results = _visibleResults;
     return Scaffold(
       appBar: AppBar(
         title: TextField(
           controller: _controller,
-          autofocus: true,
-          decoration: const InputDecoration(
-            hintText: 'Search tasks',
+          autofocus: false,
+          decoration: InputDecoration(
+            hintText: 'Search tasks, tags, notes...',
             border: InputBorder.none,
+            filled: false,
+            prefixIcon: const Icon(Icons.search),
+            suffixIcon: _controller.text.isEmpty
+                ? null
+                : IconButton(
+                    tooltip: 'Clear',
+                    icon: const Icon(Icons.clear),
+                    onPressed: () {
+                      _controller.clear();
+                      _search('');
+                    },
+                  ),
           ),
           onChanged: _search,
         ),
         actions: [
-          PopupMenuButton<String>(
-            icon: const Icon(Icons.filter_list),
-            onSelected: (v) {
-              setState(() => _sortBy = v);
-              _search(_controller.text);
-            },
-            itemBuilder: (_) => const [
-              PopupMenuItem(value: 'date', child: Text('Sort by date')),
-              PopupMenuItem(value: 'priority', child: Text('Sort by priority')),
-              PopupMenuItem(value: 'title', child: Text('Sort by title')),
-            ],
+          IconButton(
+            tooltip: 'Filter and sort',
+            onPressed: _openFilter,
+            icon: Badge(
+              isLabelVisible: _filter.hasFilters,
+              label: Text('${_filter.activeFilterCount}'),
+              child: const Icon(Icons.filter_list),
+            ),
           ),
         ],
       ),
       body: Column(
         children: [
-          Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
-            child: Row(
-              children: [
-                Expanded(
-                  child: DropdownButton<String>(
-                    value: _statusFilter,
-                    isExpanded: true,
-                    dropdownColor: const Color(0xFF1A1F2E),
-                    style: const TextStyle(color: Colors.white, fontSize: 13),
-                    items: const [
-                      DropdownMenuItem(value: 'all', child: Text('All statuses')),
-                      DropdownMenuItem(value: 'upcoming', child: Text('Upcoming')),
-                      DropdownMenuItem(value: 'completed', child: Text('Completed')),
-                      DropdownMenuItem(value: 'snoozed', child: Text('Snoozed')),
-                      DropdownMenuItem(value: 'skipped', child: Text('Skipped')),
-                      DropdownMenuItem(value: 'missed', child: Text('Missed')),
-                    ],
-                    onChanged: (v) {
-                      setState(() => _statusFilter = v ?? 'all');
-                      _search(_controller.text);
-                    },
+          if (!_loading)
+            Padding(
+              padding: const EdgeInsets.fromLTRB(16, 4, 16, 4),
+              child: Row(
+                children: [
+                  Text(
+                    '${results.length} result(s)',
+                    style: theme.textTheme.bodySmall?.copyWith(
+                      color: scheme.onSurfaceVariant,
+                    ),
                   ),
-                ),
-                const SizedBox(width: 8),
-                Expanded(
-                  child: DropdownButton<String>(
-                    value: _priorityFilter,
-                    isExpanded: true,
-                    dropdownColor: const Color(0xFF1A1F2E),
-                    style: const TextStyle(color: Colors.white, fontSize: 13),
-                    items: const [
-                      DropdownMenuItem(value: 'all', child: Text('All priorities')),
-                      DropdownMenuItem(value: 'urgent', child: Text('Urgent')),
-                      DropdownMenuItem(value: 'high', child: Text('High')),
-                      DropdownMenuItem(value: 'normal', child: Text('Normal')),
-                      DropdownMenuItem(value: 'low', child: Text('Low')),
-                    ],
-                    onChanged: (v) {
-                      setState(() => _priorityFilter = v ?? 'all');
-                      _search(_controller.text);
-                    },
-                  ),
-                ),
-              ],
+                  const Spacer(),
+                  if (_filter.hasFilters)
+                    TextButton(
+                      onPressed: () =>
+                          setState(() => _filter = const TaskFilter()),
+                      child: const Text('Clear filters'),
+                    ),
+                ],
+              ),
             ),
-          ),
           Expanded(
-            child: ListView.separated(
-              padding: const EdgeInsets.all(12),
-              itemCount: _results.length,
-              separatorBuilder: (_, _) => const SizedBox(height: 8),
-              itemBuilder: (context, index) {
-                final task = _results[index];
-                return TaskTile(
-                  task: task,
-                  settings: widget.settings,
-                  category: task.categoryId == null
-                      ? null
-                      : _categoryMap[task.categoryId!],
-                  onToggleComplete: () async {
-                    await TaskActions.toggleComplete(
-                      context: context,
-                      tasks: widget.tasks,
-                      notifications: widget.notifications,
-                      settings: widget.settings,
-                      task: task,
-                    );
-                    await _search(_controller.text);
-                    widget.onChanged();
-                  },
-                  onOpen: () async {
-                    await TaskActions.openSheet(
-                      context: context,
-                      tasks: widget.tasks,
-                      categories: widget.categories,
-                      notifications: widget.notifications,
-                      settings: widget.settings,
-                      task: task,
-                      onChanged: () => _search(_controller.text),
-                    );
-                    await _search(_controller.text);
-                    widget.onChanged();
-                  },
-                  onDelete: () async {
-                    await TaskActions.delete(
-                      tasks: widget.tasks,
-                      notifications: widget.notifications,
-                      task: task,
-                    );
-                    await _search(_controller.text);
-                    widget.onChanged();
-                  },
-                );
-              },
-            ),
+            child: _loading
+                ? const Center(child: CircularProgressIndicator())
+                : results.isEmpty
+                    ? Center(
+                        child: Padding(
+                          padding: const EdgeInsets.all(24),
+                          child: Text(
+                            'No matching tasks.',
+                            style: theme.textTheme.bodyMedium?.copyWith(
+                              color: scheme.onSurfaceVariant,
+                            ),
+                          ),
+                        ),
+                      )
+                    : ListView.separated(
+                        padding: const EdgeInsets.fromLTRB(0, 0, 0, 24),
+                        itemCount: results.length,
+                        separatorBuilder: (_, _) => const SizedBox(height: 0),
+                        itemBuilder: (context, index) {
+                          final task = results[index];
+                          return TaskTile(
+                            task: task,
+                            settings: widget.settings,
+                            category: task.categoryId == null
+                                ? null
+                                : _categoryMap[task.categoryId!],
+                            subtaskProgress: _progress[task.id],
+                            tagNames: _tagNames[task.id] ?? const [],
+                            onToggleComplete: () async {
+                              await TaskActions.toggleComplete(
+                                context: context,
+                                tasks: widget.tasks,
+                                notifications: widget.notifications,
+                                settings: widget.settings,
+                                task: task,
+                              );
+                              await _search(_controller.text);
+                              widget.onChanged();
+                            },
+                            onOpen: () async {
+                              await TaskActions.openSheet(
+                                context: context,
+                                tasks: widget.tasks,
+                                categories: widget.categories,
+                                notifications: widget.notifications,
+                                settings: widget.settings,
+                                task: task,
+                              );
+                              await _search(_controller.text);
+                              widget.onChanged();
+                            },
+                            onDelete: () async {
+                              final bundle =
+                                  await TaskActions.deleteWithBundle(
+                                tasks: widget.tasks,
+                                notifications: widget.notifications,
+                                task: task,
+                              );
+                              if (bundle != null) {
+                                _deleteBundles[task.id] = bundle;
+                              }
+                              await _search(_controller.text);
+                              widget.onChanged();
+                            },
+                            onUndoDelete: () async {
+                              await TaskActions.undoDelete(
+                                tasks: widget.tasks,
+                                notifications: widget.notifications,
+                                settings: widget.settings,
+                                task: task,
+                                bundle: _deleteBundles.remove(task.id),
+                              );
+                              await _search(_controller.text);
+                              widget.onChanged();
+                            },
+                          );
+                        },
+                      ),
           ),
         ],
       ),
