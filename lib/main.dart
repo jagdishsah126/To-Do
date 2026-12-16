@@ -64,14 +64,21 @@ Future<void> main() async {
     final settings = await settingsRepo.load();
     await tasks.applyMissedPolicy(settings.missedPolicy);
     await tasks.applyCarryForward(settings.carryForwardPolicy);
+
+    // Reschedule first: rescheduleAll() cancels all pending notifications,
+    // so missed-notification banners must be shown after it.
+    final pending = await tasks.getPendingReminders();
+    await notifications.rescheduleAll(pending, settings);
+
     if (settings.notificationsEnabled && settings.missedNotificationsEnabled) {
       final all = await tasks.getAll();
-      for (final missed in all.where((t) => t.status == TaskStatus.missed)) {
+      final cutoff = DateTime.now().subtract(const Duration(hours: 24));
+      for (final missed in all.where(
+        (t) => t.status == TaskStatus.missed && t.scheduledAt.isAfter(cutoff),
+      )) {
         await notifications.showMissedTaskNotification(missed);
       }
     }
-    final pending = await tasks.getPendingReminders();
-    await notifications.rescheduleAll(pending, settings);
 
     runApp(
       TodoApp(
