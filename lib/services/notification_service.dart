@@ -231,7 +231,11 @@ class NotificationService {
       final enabled = await areNotificationsEnabled();
       if (!enabled) return;
 
-      var when = task.reminderAt;
+      // Snoozed tasks should fire at the snooze target time, not at
+      // (scheduledAt - original reminder offset), which can be in the past.
+      var when = task.status == TaskStatus.snoozed
+          ? task.scheduledAt
+          : task.reminderAt;
       if (settings != null) {
         when = _applyQuietHours(when, settings);
       }
