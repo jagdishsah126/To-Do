@@ -1,5 +1,9 @@
 plugins {
     id("com.android.application")
+    // AGP 8.x does not compile Kotlin sources unless the Kotlin Android plugin
+    // is applied explicitly. Without it, MainActivity.kt is skipped and the
+    // built APK crashes on launch with ClassNotFoundException.
+    id("org.jetbrains.kotlin.android")
     // The Flutter Gradle Plugin must be applied after the Android and Kotlin Gradle plugins.
     id("dev.flutter.flutter-gradle-plugin")
 }
@@ -36,6 +40,12 @@ android {
             // Signing with the debug keys for now, so `flutter run --release` works.
             signingConfig = signingConfigs.getByName("debug")
         }
+    }
+}
+
+kotlin {
+    compilerOptions {
+        jvmTarget.set(org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_17)
     }
 }
 

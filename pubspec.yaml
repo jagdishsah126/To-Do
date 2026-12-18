@@ -2,7 +2,7 @@ name: personal_todo
 description: Offline-first personal todo and reminder app for Android.
 publish_to: "none"
 
-version: 2.0.0+5
+version: 2.0.1+6
 
 environment:
   sdk: ^3.11.0
