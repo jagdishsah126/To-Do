@@ -108,12 +108,22 @@ class NotificationService {
     if (!_ready) return false;
     if (!Platform.isAndroid) return true;
 
-    final android = _plugin.resolvePlatformSpecificImplementation<
-        AndroidFlutterLocalNotificationsPlugin>();
-    final notificationsEnabled =
-        await android?.requestNotificationsPermission() ?? false;
-    await android?.requestExactAlarmsPermission();
-    return notificationsEnabled;
+    try {
+      final android = _plugin.resolvePlatformSpecificImplementation<
+          AndroidFlutterLocalNotificationsPlugin>();
+      final notificationsEnabled =
+          await android?.requestNotificationsPermission() ?? false;
+      // Exact-alarm permission is requested separately from Settings because
+      // it may navigate to system settings and is disruptive at startup.
+      return notificationsEnabled;
+    } catch (e) {
+      await WarningService.instance.logError(
+        'Notification',
+        'Permission request failed',
+        e,
+      );
+      return false;
+    }
   }
 
   Future<bool> areNotificationsEnabled() async {
