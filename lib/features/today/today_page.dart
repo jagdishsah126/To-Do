@@ -65,7 +65,16 @@ class _TodayPageState extends State<TodayPage> {
 
   Future<void> _reload() async {
     if (mounted) setState(() => _loading = true);
-    await widget.tasks.applyMissedPolicy(widget.settings.missedPolicy);
+    final changedMissed = await widget.tasks.applyMissedPolicy(
+      widget.settings.missedPolicy,
+    );
+    final changedCarry = await widget.tasks.applyCarryForward(
+      widget.settings.carryForwardPolicy,
+    );
+    if (changedMissed.isNotEmpty || changedCarry.isNotEmpty) {
+      final pending = await widget.tasks.getPendingReminders();
+      await widget.notifications.rescheduleAll(pending, widget.settings);
+    }
     final results = await Future.wait<Object>([
       widget.tasks.getTodayViewTasks(),
       widget.categories.getAll(),
