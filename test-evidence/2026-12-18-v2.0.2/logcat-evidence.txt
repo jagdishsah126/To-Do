@@ -1,0 +1,45 @@
+213:12-18 21:03:51.239 I/AndroidRuntime(29959): Using default boot image
+214:12-18 21:03:51.239 I/AndroidRuntime(29959): Leaving lock profiling enabled
+251:12-18 21:03:51.537 I/AndroidRuntime(29959): VM exiting with result code 0.
+260:12-18 21:03:51.721 I/flutter (29991): [IMPORTANT:flutter/shell/platform/android/android_context_vk_impeller.cc(62)] Using the Impeller rendering backend (Vulkan).
+303:12-18 21:03:52.611 I/ActivityTaskManager( 1829): Displayed com.jagdish.todo.personal_todo/.MainActivity for user 0: +1s180ms
+304:12-18 21:03:52.614 I/ActivityTaskManager( 1829): Fully drawn com.jagdish.todo.personal_todo/.MainActivity: +1s180ms
+1271:12-18 21:07:07.387 I/flutter (29991): Uncaught zone error: Null check operator used on a null value
+1272:12-18 21:07:07.387 I/flutter (29991): #0      Navigator.of (package:flutter/src/widgets/navigator.dart:2937)
+1273:12-18 21:07:07.387 I/flutter (29991): #1      Navigator.push (package:flutter/src/widgets/navigator.dart:2310)
+1274:12-18 21:07:07.387 I/flutter (29991): #2      _TodoAppState._openSearch (package:personal_todo/app.dart:52)
+1275:12-18 21:07:07.387 I/flutter (29991): #3      _InkResponseState.handleTap (package:flutter/src/material/ink_well.dart:1224)
+1276:12-18 21:07:07.387 I/flutter (29991): #4      GestureRecognizer.invokeCallback (package:flutter/src/gestures/recognizer.dart:345)
+1277:12-18 21:07:07.387 I/flutter (29991): #5      TapGestureRecognizer.handleTapUp (package:flutter/src/gestures/tap.dart:758)
+1278:12-18 21:07:07.387 I/flutter (29991): #6      BaseTapGestureRecognizer._checkUp (package:flutter/src/gestures/tap.dart:383)
+1279:12-18 21:07:07.387 I/flutter (29991): #7      BaseTapGestureRecognizer.acceptGesture (package:flutter/src/gestures/tap.dart:353)
+1280:12-18 21:07:07.387 I/flutter (29991): #8      GestureArenaManager.sweep (package:flutter/src/gestures/arena.dart:173)
+1281:12-18 21:07:07.387 I/flutter (29991): #9      GestureBinding.handleEvent (package:flutter/src/gestures/binding.dart:532)
+1282:12-18 21:07:07.387 I/flutter (29991): #10     GestureBinding.dispatchEvent (package:flutter/src/gestures/binding.dart:498)
+1283:12-18 21:07:07.387 I/flutter (29991): #11     RendererBinding.dispatchEvent (package:flutter/src/rendering/binding.dart:473)
+1284:12-18 21:07:07.387 I/flutter (29991): #12     GestureBinding._handlePointerEventImmediately (package:flutter/src/gestures/binding.dart:437)
+1285:12-18 21:07:07.387 I/flutter (29991): #13     GestureBinding.handlePointerEvent (package:flutter/src/gestures/binding.dart:394)
+1286:12-18 21:07:07.387 I/flutter (29991): #14     GestureBinding._flushPointerEventQueue (package:flutter/src/gestures/binding.dart:341)
+1287:12-18 21:07:07.387 I/flutter (29991): #15     GestureBinding._handlePointerDataPacket (package:flutter/src/gestures/binding.dart:308)
+1288:12-18 21:07:07.387 I/flutter (29991): #16     _rootRunUnary (dart:async/zone_root.dart:56)
+1289:12-18 21:07:07.387 I/flutter (29991): #17     _CustomZone.runUnary (dart:async/zone.dart:733)
+1290:12-18 21:07:07.387 I/flutter (29991): #18     _CustomZone.runUnaryGuarded (dart:async/zone.dart:633)
+1291:12-18 21:07:07.387 I/flutter (29991): #19     _invoke1 (dart:ui/hooks.dart:374)
+1292:12-18 21:07:07.387 I/flutter (29991): #20     PlatformDispatcher._dispatchPointerDataPacket (dart:ui/platform_dispatcher.dart:467)
+1293:12-18 21:07:07.387 I/flutter (29991): #21     _dispatchPointerDataPacket (dart:ui/hooks.dart:307)
+1294:12-18 21:07:07.387 I/flutter (29991): 
+1658:12-18 21:07:30.696 I/AndroidRuntime(30868): Using default boot image
+1659:12-18 21:07:30.696 I/AndroidRuntime(30868): Leaving lock profiling enabled
+1692:12-18 21:07:30.958 I/AndroidRuntime(30868): VM exiting with result code 0.
+1693:12-18 21:07:30.985 I/flutter (29991): [IMPORTANT:flutter/shell/platform/android/android_context_vk_impeller.cc(62)] Using the Impeller rendering backend (Vulkan).
+1726:12-18 21:07:31.187 I/ActivityTaskManager( 1829): Displayed com.jagdish.todo.personal_todo/.MainActivity for user 0: +331ms
+1727:12-18 21:07:31.190 I/ActivityTaskManager( 1829): Fully drawn com.jagdish.todo.personal_todo/.MainActivity: +331ms
+1741:12-18 21:07:34.129 I/flutter (29991): Uncaught zone error: Null check operator used on a null value
+1742:12-18 21:07:34.129 I/flutter (29991): #0      Navigator.of (package:flutter/src/widgets/navigator.dart:2937)
+1743:12-18 21:07:34.130 I/flutter (29991): #1      Navigator.push (package:flutter/src/widgets/navigator.dart:2310)
+1744:12-18 21:07:34.130 I/flutter (29991): #2      _TodoAppState._openSearch (package:personal_todo/app.dart:52)
+1745:12-18 21:07:34.130 I/flutter (29991): #3      _InkResponseState.handleTap (package:flutter/src/material/ink_well.dart:1224)
+1746:12-18 21:07:34.130 I/flutter (29991): #4      GestureRecognizer.invokeCallback (package:flutter/src/gestures/recognizer.dart:345)
+1747:12-18 21:07:34.130 I/flutter (29991): #5      TapGestureRecognizer.handleTapUp (package:flutter/src/gestures/tap.dart:758)
+1748:12-18 21:07:34.130 I/flutter (29991): #6      BaseTapGestureRecognizer._checkUp (package:flutter/src/gestures/tap.dart:383)
+1749:12-18 21:07:34.130 I/flutter (29991): #7      BaseTapGestureRecognizer.acceptGesture (package:flutter/src/gestures/tap.dart:353)
