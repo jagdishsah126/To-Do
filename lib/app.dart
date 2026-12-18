@@ -37,6 +37,7 @@ class TodoApp extends StatefulWidget {
 
 class _TodoAppState extends State<TodoApp> {
   late AppSettings _settings = widget.initialSettings;
+  final GlobalKey<NavigatorState> _navigatorKey = GlobalKey<NavigatorState>();
   int _index = 0;
   int _token = 0;
 
@@ -49,8 +50,11 @@ class _TodoAppState extends State<TodoApp> {
       };
 
   Future<void> _openSearch() async {
-    await Navigator.push(
-      context,
+    // The State's own context sits above MaterialApp, so it has no Navigator.
+    // Push through the app's navigator key instead.
+    final navigator = _navigatorKey.currentState;
+    if (navigator == null) return;
+    await navigator.push(
       MaterialPageRoute(
         builder: (_) => SearchPage(
           tasks: widget.tasks,
@@ -124,6 +128,7 @@ class _TodoAppState extends State<TodoApp> {
     final accent = Color(_settings.accentColor);
 
     return MaterialApp(
+      navigatorKey: _navigatorKey,
       title: 'Personal Todo',
       debugShowCheckedModeBanner: false,
       themeMode: _themeMode,
