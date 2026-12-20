@@ -79,9 +79,16 @@ class _BsDatePickerDialogState extends State<_BsDatePickerDialog> {
     return !d.isBefore(first) && !d.isAfter(last);
   }
 
+  NepaliDateTime _monthStart(int year, int monthOffset) {
+    final totalMonths = (year * 12) + (monthOffset - 1);
+    final normalizedYear = totalMonths ~/ 12;
+    final normalizedMonth = (totalMonths % 12) + 1;
+    return NepaliDateTime(normalizedYear, normalizedMonth, 1);
+  }
+
   void _changeMonth(int delta) {
     setState(() {
-      _month = NepaliDateTime(_month.year, _month.month + delta, 1);
+      _month = _monthStart(_month.year, _month.month + delta);
     });
   }
 
