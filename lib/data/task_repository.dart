@@ -38,7 +38,8 @@ class TaskRepository {
     final rows = await (await _db).query(
       'tasks',
       where:
-          'scheduled_at < ? AND (scheduled_at >= ? OR status IN (?, ?, ?, ?, ?))',
+          'scheduled_at < ? AND (scheduled_at >= ? OR status IN (?, ?, ?, ?, ?)) '
+          'AND status NOT IN (?, ?)',
       whereArgs: [
         endOfDay.toIso8601String(),
         startOfDay.toIso8601String(),
@@ -47,25 +48,32 @@ class TaskRepository {
         TaskStatus.inProgress.name,
         TaskStatus.snoozed.name,
         TaskStatus.missed.name,
+        TaskStatus.archived.name,
+        TaskStatus.cancelled.name,
       ],
       orderBy: 'scheduled_at ASC',
     );
     return rows.map(Task.fromMap).toList();
   }
 
+  /// Returns tasks scheduled in the next [days] calendar days starting
+  /// tomorrow. For example, `days: 1` returns only tomorrow's tasks.
   Future<List<Task>> getUpcoming({int days = 7}) async {
     final now = DateTime.now();
-    final start = DateTime(now.year, now.month, now.day);
-    final end = DateTime(now.year, now.month, now.day + days + 1);
+    final start = DateTime(now.year, now.month, now.day + 1);
+    final end = DateTime(now.year, now.month, now.day + 1 + days);
     final rows = await (await _db).query(
       'tasks',
-      where: 'scheduled_at >= ? AND scheduled_at < ? AND status NOT IN (?, ?, ?)',
+      where:
+          'scheduled_at >= ? AND scheduled_at < ? AND status NOT IN (?, ?, ?, ?, ?)',
       whereArgs: [
         start.toIso8601String(),
         end.toIso8601String(),
         TaskStatus.completed.name,
         TaskStatus.skipped.name,
         TaskStatus.archived.name,
+        TaskStatus.cancelled.name,
+        TaskStatus.missed.name,
       ],
       orderBy: 'scheduled_at ASC',
     );
@@ -271,8 +279,7 @@ class TaskRepository {
         await db.transaction((txn) async {
           final pendingRows = await txn.query(
             'tasks',
-            where:
-                'series_id = ? AND id != ? AND status IN (?, ?, ?, ?) '
+            where: 'series_id = ? AND id != ? AND status IN (?, ?, ?, ?) '
                 'AND COALESCE(original_scheduled_at, scheduled_at) >= ?',
             whereArgs: [
               seriesId,
@@ -403,8 +410,7 @@ class TaskRepository {
   }) async {
     final rows = await txn.query(
       'tasks',
-      where:
-          'series_id = ? AND id != ? AND status IN (?, ?, ?, ?) '
+      where: 'series_id = ? AND id != ? AND status IN (?, ?, ?, ?) '
           'AND COALESCE(original_scheduled_at, scheduled_at) >= ?',
       whereArgs: [
         seriesId,
@@ -718,8 +724,7 @@ class TaskRepository {
     final current = now ?? DateTime.now();
     final rows = await (await _db).query(
       'tasks',
-      where:
-          'scheduled_at < ? AND status IN (?, ?, ?, ?)',
+      where: 'scheduled_at < ? AND status IN (?, ?, ?, ?)',
       whereArgs: [
         current.toIso8601String(),
         TaskStatus.upcoming.name,
@@ -780,8 +785,7 @@ class TaskRepository {
     final todayStart = DateTime(current.year, current.month, current.day);
     final rows = await (await _db).query(
       'tasks',
-      where:
-          'scheduled_at < ? AND status IN (?, ?, ?, ?)',
+      where: 'scheduled_at < ? AND status IN (?, ?, ?, ?)',
       whereArgs: [
         todayStart.toIso8601String(),
         TaskStatus.upcoming.name,
@@ -860,46 +864,58 @@ class TaskRepository {
     return weekly.dailyStreak;
   }
 
-  /// Returns completion streak counts computed from completed task dates.
-  Future<CompletionStreaks> getDurationStreakCount() async {
+  /// Returns current completion streaks computed from the dates tasks were
+  /// completed. A streak only stays alive if the latest completion is today
+  /// or yesterday (daily) / this week or last week (weekly).
+  Future<CompletionStreaks> getDurationStreakCount({DateTime? now}) async {
     final tasks = await getAll();
+    final current = now ?? DateTime.now();
     final completedDates = <DateTime>{};
     for (final task in tasks) {
       if (task.isCompleted) {
-        completedDates.add(DateTime(
-          task.scheduledAt.year,
-          task.scheduledAt.month,
-          task.scheduledAt.day,
-        ));
+        final d = task.updatedAt;
+        completedDates.add(DateTime.utc(d.year, d.month, d.day));
       }
     }
     if (completedDates.isEmpty) {
       return const CompletionStreaks(dailyStreak: 0, weeklyStreak: 0);
     }
+
     final sorted = completedDates.toList()..sort();
-    var daily = 1;
-    for (var i = sorted.length - 1; i > 0; i--) {
-      final diff = sorted[i].difference(sorted[i - 1]).inDays;
-      if (diff == 1) {
-        daily++;
-      } else {
-        break;
+    final today = DateTime.utc(current.year, current.month, current.day);
+
+    var daily = 0;
+    final latestDayDiff = today.difference(sorted.last).inDays;
+    if (latestDayDiff >= 0 && latestDayDiff <= 1) {
+      daily = 1;
+      for (var i = sorted.length - 1; i > 0; i--) {
+        final diff = sorted[i].difference(sorted[i - 1]).inDays;
+        if (diff == 1) {
+          daily++;
+        } else {
+          break;
+        }
       }
     }
 
-    int weekStart(DateTime d) {
-      final day = DateTime(d.year, d.month, d.day);
-      return day.subtract(Duration(days: day.weekday - 1)).millisecondsSinceEpoch ~/
-          Duration.millisecondsPerDay;
+    int weekKey(DateTime d) {
+      final day = DateTime.utc(d.year, d.month, d.day);
+      final monday = day.subtract(Duration(days: day.weekday - 1));
+      return monday.millisecondsSinceEpoch ~/ Duration.millisecondsPerDay;
     }
 
-    final weeks = completedDates.map(weekStart).toSet().toList()..sort();
-    var weekly = 1;
-    for (var i = weeks.length - 1; i > 0; i--) {
-      if (weeks[i] - weeks[i - 1] == 7) {
-        weekly++;
-      } else {
-        break;
+    final weeks = completedDates.map(weekKey).toSet().toList()..sort();
+    final currentWeek = weekKey(today);
+    var weekly = 0;
+    final latestWeekDiff = currentWeek - weeks.last;
+    if (latestWeekDiff >= 0 && latestWeekDiff <= 7) {
+      weekly = 1;
+      for (var i = weeks.length - 1; i > 0; i--) {
+        if (weeks[i] - weeks[i - 1] == 7) {
+          weekly++;
+        } else {
+          break;
+        }
       }
     }
     return CompletionStreaks(dailyStreak: daily, weeklyStreak: weekly);
@@ -1010,10 +1026,13 @@ class TagRepository {
   }
 
   Future<void> addToTask(String taskId, String tagId) async {
-    await (await _db).insert('task_tags', {
-      'task_id': taskId,
-      'tag_id': tagId,
-    }, conflictAlgorithm: ConflictAlgorithm.ignore);
+    await (await _db).insert(
+        'task_tags',
+        {
+          'task_id': taskId,
+          'tag_id': tagId,
+        },
+        conflictAlgorithm: ConflictAlgorithm.ignore);
   }
 
   Future<void> removeFromTask(String taskId, String tagId) async {
@@ -1065,10 +1084,12 @@ class TagRepository {
       await txn.delete('task_tags', where: 'task_id = ?', whereArgs: [taskId]);
       for (final tagId in tagIds) {
         await txn.insert(
-          'task_tags',
-          {'task_id': taskId, 'tag_id': tagId},
-          conflictAlgorithm: ConflictAlgorithm.ignore,
-        );
+            'task_tags',
+            {
+              'task_id': taskId,
+              'tag_id': tagId,
+            },
+            conflictAlgorithm: ConflictAlgorithm.ignore);
       }
     });
   }
@@ -1123,7 +1144,11 @@ class SubtaskRepository {
   }
 
   Future<void> deleteForTask(String taskId) async {
-    await (await _db).delete('subtasks', where: 'task_id = ?', whereArgs: [taskId]);
+    await (await _db).delete(
+      'subtasks',
+      where: 'task_id = ?',
+      whereArgs: [taskId],
+    );
   }
 }
 
@@ -1158,7 +1183,11 @@ class TaskNoteRepository {
   }
 
   Future<void> deleteForTask(String taskId) async {
-    await (await _db).delete('task_notes', where: 'task_id = ?', whereArgs: [taskId]);
+    await (await _db).delete(
+      'task_notes',
+      where: 'task_id = ?',
+      whereArgs: [taskId],
+    );
   }
 }
 
@@ -1184,7 +1213,11 @@ class AttachmentRepository {
   }
 
   Future<void> deleteForTask(String taskId) async {
-    await (await _db).delete('attachments', where: 'task_id = ?', whereArgs: [taskId]);
+    await (await _db).delete(
+      'attachments',
+      where: 'task_id = ?',
+      whereArgs: [taskId],
+    );
   }
 }
 
@@ -1207,10 +1240,13 @@ class TaskDependencyRepository {
 
   Future<void> addDependency(String taskId, String dependsOnTaskId) async {
     if (taskId == dependsOnTaskId) return;
-    await (await _db).insert('task_dependencies', {
-      'task_id': taskId,
-      'depends_on_task_id': dependsOnTaskId,
-    }, conflictAlgorithm: ConflictAlgorithm.ignore);
+    await (await _db).insert(
+        'task_dependencies',
+        {
+          'task_id': taskId,
+          'depends_on_task_id': dependsOnTaskId,
+        },
+        conflictAlgorithm: ConflictAlgorithm.ignore);
   }
 
   Future<void> removeDependency(String taskId, String dependsOnTaskId) async {

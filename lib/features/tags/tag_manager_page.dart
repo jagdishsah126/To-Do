@@ -87,13 +87,21 @@ class _TagManagerPageState extends State<TagManagerPage> {
         ],
       ),
     );
-    if (result == true && nameController.text.trim().isNotEmpty) {
-      final tag = Tag(
-        id: const Uuid().v4(),
-        name: nameController.text.trim(),
-      );
-      await widget.tags.create(tag);
-      await _load();
+    final name = nameController.text.trim();
+    if (result == true && name.isNotEmpty) {
+      final duplicate =
+          _tags.any((t) => t.name.toLowerCase() == name.toLowerCase());
+      if (duplicate) {
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(content: Text('Tag "$name" already exists.')),
+          );
+        }
+      } else {
+        final tag = Tag(id: const Uuid().v4(), name: name);
+        await widget.tags.create(tag);
+        await _load();
+      }
     }
     nameController.dispose();
   }
@@ -120,9 +128,21 @@ class _TagManagerPageState extends State<TagManagerPage> {
         ],
       ),
     );
-    if (result == true && nameController.text.trim().isNotEmpty) {
-      await widget.tags.update(tag.copyWith(name: nameController.text.trim()));
-      await _load();
+    final name = nameController.text.trim();
+    if (result == true && name.isNotEmpty) {
+      final duplicate = _tags.any(
+        (t) => t.id != tag.id && t.name.toLowerCase() == name.toLowerCase(),
+      );
+      if (duplicate) {
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(content: Text('Tag "$name" already exists.')),
+          );
+        }
+      } else {
+        await widget.tags.update(tag.copyWith(name: name));
+        await _load();
+      }
     }
     nameController.dispose();
   }

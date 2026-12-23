@@ -51,20 +51,18 @@ class _TaskTileState extends State<TaskTile> {
   @override
   void initState() {
     super.initState();
-    _updateCountdown();
-    if (!widget.task.isCompleted && !widget.task.isArchived) {
-      _timer = Timer.periodic(const Duration(seconds: 1), (_) {
-        if (mounted) _updateCountdown();
-      });
-    }
+    _countdown = _computeCountdown();
+    _syncTimer();
   }
 
   @override
   void didUpdateWidget(covariant TaskTile oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.task.id != widget.task.id ||
-        oldWidget.task.status != widget.task.status) {
-      _updateCountdown();
+        oldWidget.task.status != widget.task.status ||
+        oldWidget.task.scheduledAt != widget.task.scheduledAt) {
+      _countdown = _computeCountdown();
+      _syncTimer();
     }
   }
 
@@ -74,37 +72,49 @@ class _TaskTileState extends State<TaskTile> {
     super.dispose();
   }
 
+  void _syncTimer() {
+    final shouldRun = widget.task.isActive && !widget.task.isCompleted;
+    if (shouldRun) {
+      _timer ??= Timer.periodic(const Duration(seconds: 1), (_) {
+        _updateCountdown();
+      });
+    } else {
+      _timer?.cancel();
+      _timer = null;
+    }
+  }
+
   void _updateCountdown() {
     if (!mounted) return;
-    final task = widget.task;
-    if (!task.isActive || task.isCompleted) {
-      _timer?.cancel();
-      if (_countdown.isNotEmpty) setState(() => _countdown = '');
-      return;
+    final next = _computeCountdown();
+    if (next != _countdown) {
+      setState(() => _countdown = next);
     }
+    _syncTimer();
+  }
+
+  String _computeCountdown() {
+    final task = widget.task;
+    if (!task.isActive || task.isCompleted) return '';
     final now = DateTime.now();
     final diff = task.scheduledAt.difference(now);
     if (diff.isNegative) {
       final abs = -diff;
       if (abs.inDays > 0) {
-        setState(
-          () => _countdown = 'Overdue ${abs.inDays}d ${abs.inHours % 24}h',
-        );
+        return 'Overdue ${abs.inDays}d ${abs.inHours % 24}h';
       } else if (abs.inHours > 0) {
-        setState(
-          () => _countdown = 'Overdue ${abs.inHours}h ${abs.inMinutes % 60}m',
-        );
+        return 'Overdue ${abs.inHours}h ${abs.inMinutes % 60}m';
       } else {
-        setState(() => _countdown = 'Overdue ${abs.inMinutes}m');
+        return 'Overdue ${abs.inMinutes}m';
       }
     } else if (diff.inDays > 0) {
-      setState(() => _countdown = '${diff.inDays}d ${diff.inHours % 24}h');
+      return '${diff.inDays}d ${diff.inHours % 24}h';
     } else if (diff.inHours > 0) {
-      setState(() => _countdown = '${diff.inHours}h ${diff.inMinutes % 60}m');
+      return '${diff.inHours}h ${diff.inMinutes % 60}m';
     } else if (diff.inMinutes > 0) {
-      setState(() => _countdown = '${diff.inMinutes}m ${diff.inSeconds % 60}s');
+      return '${diff.inMinutes}m ${diff.inSeconds % 60}s';
     } else {
-      setState(() => _countdown = '${diff.inSeconds}s');
+      return '${diff.inSeconds}s';
     }
   }
 
@@ -343,10 +353,7 @@ class _TaskTileState extends State<TaskTile> {
   }
 }
 
-Future<Duration?> showSnoozeSheet(
-  BuildContext context,
-  AppSettings settings,
-) {
+Future<Duration?> showSnoozeSheet(BuildContext context, AppSettings settings) {
   return showModalBottomSheet<Duration>(
     context: context,
     showDragHandle: true,
@@ -380,8 +387,12 @@ Future<Duration?> showSnoozeSheet(
                 title: const Text('Tomorrow morning (7:00)'),
                 onTap: () {
                   final now = DateTime.now();
-                  final tomorrow =
-                      DateTime(now.year, now.month, now.day + 1, 7);
+                  final tomorrow = DateTime(
+                    now.year,
+                    now.month,
+                    now.day + 1,
+                    7,
+                  );
                   Navigator.pop(context, tomorrow.difference(now));
                 },
               ),

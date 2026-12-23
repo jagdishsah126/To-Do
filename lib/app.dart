@@ -79,6 +79,7 @@ class _TodoAppState extends State<TodoApp> {
           settings: _settings,
           onChanged: _refresh,
           onOpenSearch: _openSearch,
+          onOpenSettings: () => setState(() => _index = 4),
         ),
         UpcomingPage(
           key: ValueKey('upcoming-$_token'),
@@ -132,10 +133,7 @@ class _TodoAppState extends State<TodoApp> {
       title: 'Personal Todo',
       debugShowCheckedModeBanner: false,
       themeMode: _themeMode,
-      theme: buildAppTheme(
-        settings: _settings,
-        brightness: Brightness.light,
-      ),
+      theme: buildAppTheme(settings: _settings, brightness: Brightness.light),
       darkTheme: buildAppTheme(
         settings: _settings,
         brightness: Brightness.dark,
@@ -147,10 +145,7 @@ class _TodoAppState extends State<TodoApp> {
           return Scaffold(
             body: AnimatedSwitcher(
               duration: const Duration(milliseconds: 200),
-              child: KeyedSubtree(
-                key: ValueKey(_index),
-                child: pages[_index],
-              ),
+              child: KeyedSubtree(key: ValueKey(_index), child: pages[_index]),
             ),
             bottomNavigationBar: Container(
               decoration: BoxDecoration(

@@ -43,12 +43,30 @@ class _HistoryPageState extends State<HistoryPage> {
   }
 
   Future<void> _restore(Task task) async {
-    await widget.tasks.markUpcoming(task.id);
+    await widget.notifications.cancelTaskReminder(task.id);
+    final now = DateTime.now();
+    // Historical occurrences are normally in the past. Reschedule them to a
+    // near-future time so they do not immediately get marked missed again and
+    // so their reminder can actually be scheduled.
+    final when = task.scheduledAt.isAfter(now)
+        ? task.scheduledAt
+        : now.add(const Duration(hours: 1));
+    await widget.tasks.reschedule(task.id, when);
     final restored = await widget.tasks.getById(task.id);
     if (restored != null) {
       await widget.notifications.scheduleTaskReminder(
         restored,
         settings: widget.settings,
+      );
+    }
+    if (mounted) {
+      final label = BsDateHelper.formatTaskDate(
+        when,
+        mode: widget.settings.dateDisplay,
+        use24Hour: widget.settings.use24HourClock,
+      );
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('Restored "${task.title}" for $label')),
       );
     }
     _reload();

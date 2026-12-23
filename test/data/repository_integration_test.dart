@@ -209,6 +209,140 @@ void main() {
     });
   });
 
+  group('Tab view queries', () {
+    Task completedOn(DateTime day, String id) => Task(
+          id: id,
+          title: id,
+          scheduledAt: day,
+          status: TaskStatus.completed,
+          createdAt: day,
+          updatedAt: day,
+        );
+
+    test('today view excludes archived and cancelled tasks', () async {
+      final now = DateTime.now();
+      final todayNoon = DateTime(now.year, now.month, now.day, 12);
+      final yesterdayNoon = DateTime(now.year, now.month, now.day - 1, 12);
+
+      final active = await tasks.createTask(
+        title: 'Active today',
+        scheduledAt: todayNoon,
+      );
+      final completed = await tasks.createTask(
+        title: 'Completed today',
+        scheduledAt: todayNoon,
+      );
+      await tasks.complete(completed.id);
+      final archived = await tasks.createTask(
+        title: 'Archived today',
+        scheduledAt: todayNoon,
+      );
+      await tasks.archiveTask(archived.id);
+      final cancelled = Task(
+        id: 'cancelled-today',
+        title: 'Cancelled today',
+        scheduledAt: todayNoon,
+        status: TaskStatus.cancelled,
+        createdAt: now,
+        updatedAt: now,
+      );
+      await tasks.insertTask(cancelled);
+      final overdue = await tasks.createTask(
+        title: 'Overdue',
+        scheduledAt: yesterdayNoon,
+      );
+
+      final visible = await tasks.getTodayViewTasks();
+      final ids = visible.map((t) => t.id).toSet();
+      expect(ids, containsAll([active.id, completed.id, overdue.id]));
+      expect(ids, isNot(contains(archived.id)));
+      expect(ids, isNot(contains(cancelled.id)));
+    });
+
+    test(
+      'upcoming ranges start tomorrow and exclude inactive statuses',
+      () async {
+        final now = DateTime.now();
+        DateTime dayAt(int offset) =>
+            DateTime(now.year, now.month, now.day + offset, 9);
+
+        final todayTask = await tasks.createTask(
+          title: 'Today',
+          scheduledAt: dayAt(0),
+        );
+        final tomorrow = await tasks.createTask(
+          title: 'Tomorrow',
+          scheduledAt: dayAt(1),
+        );
+        final day7 = await tasks.createTask(
+          title: 'Day 7',
+          scheduledAt: dayAt(7),
+        );
+        final day8 = await tasks.createTask(
+          title: 'Day 8',
+          scheduledAt: dayAt(8),
+        );
+        final archivedTomorrow = await tasks.createTask(
+          title: 'Archived tomorrow',
+          scheduledAt: dayAt(1),
+        );
+        await tasks.archiveTask(archivedTomorrow.id);
+        final skippedTomorrow = await tasks.createTask(
+          title: 'Skipped tomorrow',
+          scheduledAt: dayAt(1),
+        );
+        await tasks.skip(skippedTomorrow.id);
+        final cancelledTomorrow = Task(
+          id: 'cancelled-tomorrow',
+          title: 'Cancelled tomorrow',
+          scheduledAt: dayAt(1),
+          status: TaskStatus.cancelled,
+          createdAt: now,
+          updatedAt: now,
+        );
+        await tasks.insertTask(cancelledTomorrow);
+
+        final tomorrowOnly = await tasks.getUpcoming(days: 1);
+        expect(tomorrowOnly.map((t) => t.id), [tomorrow.id]);
+
+        final nextSeven = await tasks.getUpcoming(days: 7);
+        final sevenIds = nextSeven.map((t) => t.id).toSet();
+        expect(sevenIds, {tomorrow.id, day7.id});
+        expect(sevenIds, isNot(contains(todayTask.id)));
+        expect(sevenIds, isNot(contains(day8.id)));
+        expect(sevenIds, isNot(contains(archivedTomorrow.id)));
+        expect(sevenIds, isNot(contains(skippedTomorrow.id)));
+        expect(sevenIds, isNot(contains(cancelledTomorrow.id)));
+      },
+    );
+
+    test('streaks are current and break when stale', () async {
+      final now = DateTime(2026, 12, 20, 12);
+      DateTime at(int daysAgo) => DateTime(2026, 12, 20 - daysAgo, 10);
+
+      await tasks.insertTask(completedOn(at(0), 'd0'));
+      await tasks.insertTask(completedOn(at(1), 'd1'));
+      await tasks.insertTask(completedOn(at(2), 'd2'));
+      await tasks.insertTask(completedOn(at(7), 'w1'));
+
+      final current = await tasks.getDurationStreakCount(now: now);
+      expect(current.dailyStreak, 3);
+      expect(current.weeklyStreak, 2);
+
+      await tasks.deleteAll();
+      await tasks.insertTask(completedOn(DateTime(2026, 12, 1, 10), 'old'));
+      final stale = await tasks.getDurationStreakCount(now: now);
+      expect(stale.dailyStreak, 0);
+      expect(stale.weeklyStreak, 0);
+
+      await tasks.deleteAll();
+      await tasks.insertTask(completedOn(at(1), 'y1'));
+      await tasks.insertTask(completedOn(at(2), 'y2'));
+      final yesterday = await tasks.getDurationStreakCount(now: now);
+      expect(yesterday.dailyStreak, 2);
+    });
+  });
+
   group('Recurrence edit scopes', () {
     test('this occurrence preserves series next date even when moved', () async {
       final task = await makeFutureTask(

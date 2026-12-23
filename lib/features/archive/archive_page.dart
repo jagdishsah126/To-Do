@@ -38,7 +38,15 @@ class _ArchivePageState extends State<ArchivePage> {
   }
 
   Future<void> _restore(Task task) async {
-    await widget.tasks.restoreTask(task.id);
+    final now = DateTime.now();
+    if (task.scheduledAt.isAfter(now)) {
+      await widget.tasks.restoreTask(task.id);
+    } else {
+      // Archived tasks are often old. Restoring to a past date would make
+      // them immediately missed/overdue with no reminder, so move them to a
+      // near-future time instead.
+      await widget.tasks.reschedule(task.id, now.add(const Duration(hours: 1)));
+    }
     final restored = await widget.tasks.getById(task.id);
     if (restored != null) {
       await widget.notifications.scheduleTaskReminder(
@@ -69,6 +77,7 @@ class _ArchivePageState extends State<ArchivePage> {
       ),
     );
     if (ok != true) return;
+    await widget.notifications.cancelTaskReminder(task.id);
     await widget.tasks.deleteTask(task.id);
     widget.onChanged?.call();
     if (mounted) setState(_load);

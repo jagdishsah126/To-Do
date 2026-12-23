@@ -33,6 +33,15 @@ class _StatisticsPageState extends State<StatisticsPage> {
     _streakFuture = widget.tasks.getDurationStreakCount();
   }
 
+  Future<void> _reload() async {
+    setState(_load);
+    try {
+      await Future.wait<Object>([_future, _streakFuture]);
+    } catch (_) {
+      // Errors are surfaced by the FutureBuilders.
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     return Scaffold(
@@ -41,7 +50,7 @@ class _StatisticsPageState extends State<StatisticsPage> {
         actions: [
           IconButton(
             tooltip: 'Refresh',
-            onPressed: () => setState(_load),
+            onPressed: _reload,
             icon: const Icon(Icons.refresh),
           ),
         ],
@@ -51,6 +60,18 @@ class _StatisticsPageState extends State<StatisticsPage> {
         builder: (context, snapshot) {
           if (snapshot.connectionState == ConnectionState.waiting) {
             return const Center(child: CircularProgressIndicator());
+          }
+          if (snapshot.hasError) {
+            return Center(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  const Text('Could not load statistics.'),
+                  const SizedBox(height: 8),
+                  FilledButton(onPressed: _reload, child: const Text('Retry')),
+                ],
+              ),
+            );
           }
           return _buildStats(context, snapshot.data ?? []);
         },
@@ -67,9 +88,7 @@ class _StatisticsPageState extends State<StatisticsPage> {
 
     List<Task> between(DateTime start, DateTime end) => tasks
         .where(
-          (t) =>
-              !t.scheduledAt.isBefore(start) &&
-              t.scheduledAt.isBefore(end),
+          (t) => !t.scheduledAt.isBefore(start) && t.scheduledAt.isBefore(end),
         )
         .toList();
 
@@ -86,14 +105,18 @@ class _StatisticsPageState extends State<StatisticsPage> {
         total == 0 ? 0 : (done * 100 / total).round();
 
     final totalCompleted = tasks.where((t) => t.isCompleted).length;
-    final totalPending = tasks.where((t) => t.isActive).length;
-    final totalSkipped = tasks.where((t) => t.status == TaskStatus.skipped).length;
+    final totalPending =
+        tasks.where((t) => t.isActive && t.status != TaskStatus.missed).length;
+    final totalSkipped =
+        tasks.where((t) => t.status == TaskStatus.skipped).length;
     final totalArchived = tasks.where((t) => t.isArchived).length;
-    final totalMissed = tasks.where((t) => t.status == TaskStatus.missed).length;
+    final totalMissed =
+        tasks.where((t) => t.status == TaskStatus.missed).length;
 
     return RefreshIndicator(
-      onRefresh: () async => setState(_load),
+      onRefresh: _reload,
       child: ListView(
+        physics: const AlwaysScrollableScrollPhysics(),
         padding: const EdgeInsets.all(16),
         children: [
           if (widget.settings.streaksEnabled) ...[
@@ -143,7 +166,7 @@ class _StatisticsPageState extends State<StatisticsPage> {
           _statRow(
             context,
             'Skipped',
-            '${tasks.where((t) => t.status == TaskStatus.skipped).where((t) => !t.scheduledAt.isBefore(todayStart) && t.scheduledAt.isBefore(todayEnd)).length}',
+            '${countStatus(todayTasks, TaskStatus.skipped)}',
           ),
           _statRow(
             context,
@@ -232,7 +255,12 @@ class _StatisticsPageState extends State<StatisticsPage> {
       children: [
         Icon(icon, color: theme.colorScheme.primary),
         const SizedBox(height: 4),
-        Text(value, style: theme.textTheme.titleMedium?.copyWith(fontWeight: FontWeight.bold)),
+        Text(
+          value,
+          style: theme.textTheme.titleMedium?.copyWith(
+            fontWeight: FontWeight.bold,
+          ),
+        ),
         Text(label, style: theme.textTheme.bodySmall),
       ],
     );

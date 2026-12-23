@@ -130,8 +130,7 @@ class _UpcomingPageState extends State<UpcomingPage> {
                     value: r.days,
                     child: Row(
                       children: [
-                        if (r.days == _days)
-                          const Icon(Icons.check, size: 18),
+                        if (r.days == _days) const Icon(Icons.check, size: 18),
                         if (r.days == _days) const SizedBox(width: 6),
                         Text(r.label),
                       ],
@@ -158,67 +157,70 @@ class _UpcomingPageState extends State<UpcomingPage> {
                     ),
                   ),
                 )
-              : ListView(
-                  padding: const EdgeInsets.fromLTRB(0, 8, 0, 88),
-                  children: [
-                    for (final task in tasks)
-                      TaskTile(
-                        task: task,
-                        settings: widget.settings,
-                        category: task.categoryId == null
-                            ? null
-                            : _categoryMap[task.categoryId!],
-                        subtaskProgress: _progress[task.id],
-                        tagNames: _tagNames[task.id] ?? const [],
-                        onToggleComplete: () async {
-                          await TaskActions.toggleComplete(
-                            context: context,
-                            tasks: widget.tasks,
-                            notifications: widget.notifications,
-                            settings: widget.settings,
-                            task: task,
-                          );
-                          await _reload();
-                          widget.onChanged();
-                        },
-                        onOpen: () async {
-                          await TaskActions.openSheet(
-                            context: context,
-                            tasks: widget.tasks,
-                            categories: widget.categories,
-                            notifications: widget.notifications,
-                            settings: widget.settings,
-                            task: task,
-                          );
-                          await _reload();
-                          widget.onChanged();
-                        },
-                        onDelete: () async {
-                          final bundle =
-                              await TaskActions.deleteWithBundle(
-                            tasks: widget.tasks,
-                            notifications: widget.notifications,
-                            task: task,
-                          );
-                          if (bundle != null) {
-                            _deleteBundles[task.id] = bundle;
-                          }
-                          await _reload();
-                          widget.onChanged();
-                        },
-                        onUndoDelete: () async {
-                          await TaskActions.undoDelete(
-                            tasks: widget.tasks,
-                            notifications: widget.notifications,
-                            settings: widget.settings,
-                            task: task,
-                            bundle: _deleteBundles.remove(task.id),
-                          );
-                          await _reload();
-                          widget.onChanged();
-                        },
-                      ),
-                  ],
+              : RefreshIndicator(
+                  onRefresh: _reload,
+                  child: ListView(
+                    physics: const AlwaysScrollableScrollPhysics(),
+                    padding: const EdgeInsets.fromLTRB(0, 8, 0, 88),
+                    children: [
+                      for (final task in tasks)
+                        TaskTile(
+                          task: task,
+                          settings: widget.settings,
+                          category: task.categoryId == null
+                              ? null
+                              : _categoryMap[task.categoryId!],
+                          subtaskProgress: _progress[task.id],
+                          tagNames: _tagNames[task.id] ?? const [],
+                          onToggleComplete: () async {
+                            await TaskActions.toggleComplete(
+                              context: context,
+                              tasks: widget.tasks,
+                              notifications: widget.notifications,
+                              settings: widget.settings,
+                              task: task,
+                            );
+                            await _reload();
+                            widget.onChanged();
+                          },
+                          onOpen: () async {
+                            await TaskActions.openSheet(
+                              context: context,
+                              tasks: widget.tasks,
+                              categories: widget.categories,
+                              notifications: widget.notifications,
+                              settings: widget.settings,
+                              task: task,
+                            );
+                            await _reload();
+                            widget.onChanged();
+                          },
+                          onDelete: () async {
+                            final bundle = await TaskActions.deleteWithBundle(
+                              tasks: widget.tasks,
+                              notifications: widget.notifications,
+                              task: task,
+                            );
+                            if (bundle != null) {
+                              _deleteBundles[task.id] = bundle;
+                            }
+                            await _reload();
+                            widget.onChanged();
+                          },
+                          onUndoDelete: () async {
+                            await TaskActions.undoDelete(
+                              tasks: widget.tasks,
+                              notifications: widget.notifications,
+                              settings: widget.settings,
+                              task: task,
+                              bundle: _deleteBundles.remove(task.id),
+                            );
+                            await _reload();
+                            widget.onChanged();
+                          },
+                        ),
+                    ],
+                  ),
                 ),
       floatingActionButton: FloatingActionButton.extended(
         onPressed: () async {

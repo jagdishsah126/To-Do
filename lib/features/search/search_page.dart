@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:personal_todo/data/task_repository.dart';
 import 'package:personal_todo/domain/app_settings.dart';
@@ -45,11 +47,15 @@ class _SearchPageState extends State<SearchPage> {
   TaskFilter _filter = const TaskFilter();
   bool _loading = true;
   final Map<String, TaskDeleteBundle> _deleteBundles = {};
+  Timer? _debounce;
+  int _searchGeneration = 0;
 
   @override
   void initState() {
     super.initState();
-    _loadMeta().then((_) => _search(_controller.text));
+    _loadMeta().then((_) {
+      if (mounted) _search(_controller.text);
+    });
   }
 
   Future<void> _loadMeta() async {
@@ -74,19 +80,31 @@ class _SearchPageState extends State<SearchPage> {
 
   @override
   void dispose() {
+    _debounce?.cancel();
     _controller.dispose();
     super.dispose();
   }
 
+  void _onQueryChanged(String q) {
+    // Rebuild immediately so the clear button appears/disappears.
+    setState(() {});
+    _debounce?.cancel();
+    _debounce = Timer(const Duration(milliseconds: 200), () {
+      if (mounted) _search(q);
+    });
+  }
+
   Future<void> _search(String q) async {
-    setState(() => _loading = true);
+    final generation = ++_searchGeneration;
+    if (mounted) setState(() => _loading = true);
     List<Task> results;
     if (q.trim().isEmpty) {
       results = await widget.tasks.getAll();
     } else {
       results = await widget.tasks.search(q);
     }
-    if (!mounted) return;
+    // Ignore stale responses from older queries.
+    if (!mounted || generation != _searchGeneration) return;
     setState(() {
       _rawResults = results;
       _loading = false;
@@ -127,12 +145,13 @@ class _SearchPageState extends State<SearchPage> {
                     tooltip: 'Clear',
                     icon: const Icon(Icons.clear),
                     onPressed: () {
+                      _debounce?.cancel();
                       _controller.clear();
                       _search('');
                     },
                   ),
           ),
-          onChanged: _search,
+          onChanged: _onQueryChanged,
         ),
         actions: [
           IconButton(
@@ -218,12 +237,13 @@ class _SearchPageState extends State<SearchPage> {
                                 settings: widget.settings,
                                 task: task,
                               );
+                              if (!mounted) return;
+                              await _loadMeta();
                               await _search(_controller.text);
                               widget.onChanged();
                             },
                             onDelete: () async {
-                              final bundle =
-                                  await TaskActions.deleteWithBundle(
+                              final bundle = await TaskActions.deleteWithBundle(
                                 tasks: widget.tasks,
                                 notifications: widget.notifications,
                                 task: task,

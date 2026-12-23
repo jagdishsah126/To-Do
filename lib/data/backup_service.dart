@@ -29,8 +29,9 @@ class BackupService {
   /// backup timestamp in settings.
   Future<String> exportJsonString() async {
     final snapshot = await _data.exportSnapshot();
-    final encoded = const JsonEncoder.withIndent('  ')
-        .convert(snapshot.toJson(exportedAt: DateTime.now()));
+    final encoded = const JsonEncoder.withIndent(
+      '  ',
+    ).convert(snapshot.toJson(exportedAt: DateTime.now()));
     await _markBackupCompleted();
     return encoded;
   }
@@ -115,13 +116,15 @@ class BackupService {
     return file.path;
   }
 
-  Future<int> importFromPicker() async {
+  /// Returns the number of imported tasks, or `null` when the picker was
+  /// cancelled.
+  Future<int?> importFromPicker() async {
     final result = await FilePicker.platform.pickFiles(
       type: FileType.custom,
       allowedExtensions: const ['json'],
       withData: true,
     );
-    if (result == null || result.files.isEmpty) return 0;
+    if (result == null || result.files.isEmpty) return null;
 
     final file = result.files.first;
     final raw = file.bytes != null
@@ -147,8 +150,6 @@ class BackupService {
 
   Future<void> _markBackupCompleted() async {
     final current = await settings.load();
-    await settings.save(
-      current.copyWith(lastBackupTimestamp: DateTime.now()),
-    );
+    await settings.save(current.copyWith(lastBackupTimestamp: DateTime.now()));
   }
 }

@@ -222,7 +222,7 @@ class _SettingsPageState extends State<SettingsPage> {
           ListTile(
             leading: const Icon(Icons.view_week_outlined),
             title: const Text('Week starts on'),
-            subtitle: Text(BsDateHelper.weekdayFullNepali[_settings.weekStartDay - 1]),
+            subtitle: Text(_weekdayLabel(_settings.weekStartDay, nepali)),
             trailing: const Icon(Icons.chevron_right),
             onTap: () async {
               final choice = await showDialog<int>(
@@ -239,7 +239,7 @@ class _SettingsPageState extends State<SettingsPage> {
                               const Icon(Icons.check, size: 18),
                             if (_settings.weekStartDay == day)
                               const SizedBox(width: 8),
-                            Text(BsDateHelper.weekdayFullNepali[day - 1]),
+                            Text(_weekdayLabel(day, nepali)),
                           ],
                         ),
                       ),
@@ -477,9 +477,7 @@ class _SettingsPageState extends State<SettingsPage> {
             ),
             ListTile(
               leading: Icon(
-                _exactAlarmAllowed
-                    ? Icons.alarm_on
-                    : Icons.alarm_off_outlined,
+                _exactAlarmAllowed ? Icons.alarm_on : Icons.alarm_off_outlined,
                 color: _exactAlarmAllowed ? scheme.primary : scheme.error,
               ),
               title: const Text('Exact alarm permission'),
@@ -526,8 +524,7 @@ class _SettingsPageState extends State<SettingsPage> {
               '${_fmtMinute(_settings.quietEndMinute)}',
             ),
             value: _settings.quietHoursEnabled,
-            onChanged: (v) =>
-                _save(_settings.copyWith(quietHoursEnabled: v)),
+            onChanged: (v) => _save(_settings.copyWith(quietHoursEnabled: v)),
           ),
           if (_settings.quietHoursEnabled) ...[
             ListTile(
@@ -570,7 +567,8 @@ class _SettingsPageState extends State<SettingsPage> {
             subtitle: const Text('Lock the phone to verify lock-screen alerts'),
             onTap: () async {
               final granted = await widget.notifications.requestPermission();
-              final exact = await widget.notifications.canScheduleExactNotifications();
+              final exact =
+                  await widget.notifications.canScheduleExactNotifications();
               await widget.notifications.scheduleTestNotification(seconds: 10);
               await _loadStatus();
               if (!context.mounted) return;
@@ -579,9 +577,9 @@ class _SettingsPageState extends State<SettingsPage> {
                   : exact
                       ? 'Test scheduled in 10s. Lock your phone to verify.'
                       : 'Test scheduled in 10s (inexact alarm mode — may be delayed).';
-              ScaffoldMessenger.of(context).showSnackBar(
-                SnackBar(content: Text(msg)),
-              );
+              ScaffoldMessenger.of(
+                context,
+              ).showSnackBar(SnackBar(content: Text(msg)));
             },
           ),
           Padding(
@@ -709,6 +707,7 @@ class _SettingsPageState extends State<SettingsPage> {
                   tasks: widget.tasks,
                   notifications: widget.notifications,
                   settings: _settings,
+                  onChanged: widget.onDataChanged,
                 ),
               ),
             ).then((_) => widget.onDataChanged?.call()),
@@ -789,6 +788,13 @@ class _SettingsPageState extends State<SettingsPage> {
       if (c.id == id) return c.name;
     }
     return 'None';
+  }
+
+  String _weekdayLabel(int day, bool nepali) {
+    final index = (day - 1) % 7;
+    return nepali
+        ? BsDateHelper.weekdayFullNepali[index]
+        : BsDateHelper.weekdayShort[index];
   }
 
   String _fmtMinute(int minuteOfDay) {
@@ -875,14 +881,11 @@ class _SettingsPageState extends State<SettingsPage> {
     final picked = await showTimePicker(
       context: context,
       helpText: helpText,
-      initialTime: TimeOfDay(
-        hour: minuteOfDay ~/ 60,
-        minute: minuteOfDay % 60,
-      ),
+      initialTime: TimeOfDay(hour: minuteOfDay ~/ 60, minute: minuteOfDay % 60),
       builder: (context, child) => MediaQuery(
-        data: MediaQuery.of(context).copyWith(
-          alwaysUse24HourFormat: _settings.use24HourClock,
-        ),
+        data: MediaQuery.of(
+          context,
+        ).copyWith(alwaysUse24HourFormat: _settings.use24HourClock),
         child: child!,
       ),
     );
@@ -1145,19 +1148,23 @@ class _SettingsPageState extends State<SettingsPage> {
         await widget.backup.exportCsvToFile();
       }
       await _reloadSettings();
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(json ? 'Backup exported.' : 'CSV exported.')),
+      );
     } catch (e) {
       await WarningService.instance.logError('Backup', 'Export failed', e);
       if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('Export failed: $e')),
-      );
+      ScaffoldMessenger.of(
+        context,
+      ).showSnackBar(SnackBar(content: Text('Export failed: $e')));
     }
   }
 
   Future<void> _importBackup() async {
     try {
       final count = await widget.backup.importFromPicker();
-      if (count == 0 && !mounted) return;
+      if (count == null || !mounted) return;
       final latest = await widget.settingsRepo.load();
       if (mounted) setState(() => _settings = latest);
       final pending = await widget.tasks.getPendingReminders();
@@ -1167,15 +1174,15 @@ class _SettingsPageState extends State<SettingsPage> {
       await _loadCategories();
       await _loadStatus();
       if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('Imported $count task(s).')),
-      );
+      ScaffoldMessenger.of(
+        context,
+      ).showSnackBar(SnackBar(content: Text('Imported $count task(s).')));
     } catch (e) {
       await WarningService.instance.logError('Backup', 'Import failed', e);
       if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('Import failed: $e')),
-      );
+      ScaffoldMessenger.of(
+        context,
+      ).showSnackBar(SnackBar(content: Text('Import failed: $e')));
     }
   }
 
@@ -1184,9 +1191,7 @@ class _SettingsPageState extends State<SettingsPage> {
       context: context,
       builder: (context) => AlertDialog(
         title: const Text('Delete all application data?'),
-        content: const Text(
-          'This cannot be undone unless you have a backup.',
-        ),
+        content: const Text('This cannot be undone unless you have a backup.'),
         actions: [
           TextButton(
             onPressed: () => Navigator.pop(context, false),
@@ -1216,9 +1221,9 @@ class _SettingsPageState extends State<SettingsPage> {
     } catch (e) {
       await WarningService.instance.logError('Data', 'Clear failed', e);
       if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('Could not clear data: $e')),
-      );
+      ScaffoldMessenger.of(
+        context,
+      ).showSnackBar(SnackBar(content: Text('Could not clear data: $e')));
     }
   }
 }
